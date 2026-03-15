@@ -1,0 +1,1 @@
+sudo docker run --name db-hw2-mysql -e MYSQL_ROOT_PASSWORD=1234 -p 3306:3306 -d mysql:8.4
