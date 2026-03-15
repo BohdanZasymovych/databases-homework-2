@@ -1,0 +1,23 @@
+# pandoc-config.yaml
+pdf-engine: xelatex
+toc: false
+number-sections: false
+highlight-style: tango
+variables:
+  papersize: a4
+  geometry:
+    - margin=1in
+  colorlinks: true
+  linkcolor: blue
+  urlcolor: blue
+  toccolor: gray
+  mainfont: "DejaVu Serif"
+  sansfont: "DejaVu Sans"
+  monofont: "DejaVu Sans Mono"
+  graphics: true
+metadata:
+  header-includes:
+    - \usepackage{float}
+    - \floatplacement{figure}{H}
+    - \usepackage{etoolbox}
+    - \AtBeginEnvironment{longtable}{\small}

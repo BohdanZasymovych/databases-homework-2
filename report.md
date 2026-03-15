@@ -115,13 +115,13 @@ The mappings for all remaining entity types follow the same rules demonstrated i
 | `Bed` (weak) | `bed` | `(ward_number, bed_id)` | `ward_number` $\rightarrow$ `ward` ON DELETE CASCADE; `patient_id` $\rightarrow$ `patient` ON DELETE SET NULL (nullable) | Composite PK; identifying FK has CASCADE (weak entity); optional FK uses SET NULL so bed becomes vacant if patient deleted |
 | `MedicalEquipment` | `medical_equipment` | `equipment_id INT` | `ward_number` $\rightarrow$ `ward` | FK implements $R_3$; columns: `name VARCHAR(100)`, `type VARCHAR(100)`, `udi VARCHAR(50)` |
 | `MedicationInventory` | `medication_inventory` | `stock_id INT` | `ward_number` $\rightarrow$ `ward` | FK implements $R_4$; columns: `identifier VARCHAR(50)`, `package_insert TEXT`, `expiration_date DATE` |
-| `MedicalRecord` (weak) | `medical_record` | `(patient_id, record_id)` | `patient_id` $\rightarrow$ `patient` ON DELETE CASCADE | Composite PK; identifying FK has CASCADE (weak entity); columns: `admission_date DATETIME`, `discharge_date DATETIME` (nullable), `medical_history TEXT`, `treatments TEXT` |
+| `MedicalRecord` (weak) | `medical_record` | `(patient_id, record_id)` | `patient_id` $\rightarrow$ `patient` ON DELETE CASCADE | Composite PK; identifying FK has CASCADE (weak entity); columns: `admission_date DATETIME`, `discharge_date DATETIME` (nullable), `medical_history TEXT`, `treatments TEXT`; note: `treatments TEXT` is a free-text narrative attribute from the HW1 conceptual model storing a human-readable summary of care received — it is distinct from the structured `treatment` junction table which implements the ternary R6 relationship |
 | `diagnosis` (multivalued attr on MedicalRecord) | `record_diagnosis` | `(patient_id, record_id, diagnosis)` | `(patient_id, record_id)` $\rightarrow$ `medical_record` ON DELETE CASCADE ON UPDATE CASCADE | Multivalued attribute extracted to separate table, same rule as `shifts` $\rightarrow$ `staff_shift` |
 | `shifts` (multivalued attr on MedicalStaff) | `staff_shift` | `(staff_id, shift)` | `staff_id` $\rightarrow$ `medical_staff` ON DELETE CASCADE | Multivalued attribute extracted to separate table |
 | $R_6$ Clinical Treatment (ternary) | `treatment` | `(staff_id, patient_id, record_id)` | `staff_id` $\rightarrow$ `medical_staff` ON DELETE CASCADE; `(patient_id, record_id)` $\rightarrow$ `medical_record` ON DELETE CASCADE | Ternary $M:N:1 \rightarrow$ junction table |
 | $R_7$ MedicalRecord–MedicationInventory ($M:N$) | `prescription` | `(patient_id, record_id, stock_id)` | `(patient_id, record_id)` $\rightarrow$ `medical_record` ON DELETE CASCADE; `stock_id` $\rightarrow$ `medication_inventory` | $M:N$ relationship $\rightarrow$ junction table |
 
-**Outputs:** Full logical model of the database
+**Output:** Full logical model of the database
 
 ![Full database schema in IDE — all tables and relationships](./img/step1/step1_schema_full.svg)
 
@@ -218,7 +218,7 @@ CREATE TABLE employee (
 
 *CREATE TABLE employee execution.*
 
-**Explanation:** As detailed in Step 1.3, this maps the `Employee` superclass. The composite `name` is flattened into atomic columns, the CET is enforced via the `ENUM` datatype, and total participation in $R_1$ is enforced via the `NOT NULL` constraint on the `ward_number` foreign key. `ON UPDATE CASCADE` is declared so that renumbering a ward PK automatically propagates to all matching employee rows, keeping referential integrity without extra `UPDATE` statements on `employee`.
+**Explanation:** As detailed in Step 1.3, this maps the `Employee` superclass. The composite `name` is flattened into atomic columns, the CET is enforced via the `ENUM` datatype, and total participation in $R_1$ is enforced via the `NOT NULL` constraint on the `ward_number` foreign key. `ON UPDATE CASCADE` is declared so that renumbering a ward PK automatically propagates to all matching employee rows, keeping referential integrity without extra `UPDATE` statements on `employee`. No `ON DELETE` rule is declared on `ward_number`; MySQL's default `ON DELETE RESTRICT` applies intentionally — a ward cannot be deleted while employees are assigned to it, which preserves referential integrity at the operational level.
 
 ### 2.5 CREATE TABLE: bed
 
@@ -268,7 +268,7 @@ CREATE TABLE medical_equipment (
 
 *CREATE TABLE medical_equipment execution.*
 
-**Explanation:** The DDL maps the `MedicalEquipment` entity, enforcing $R_3$ by making `ward_number` a non-null foreign key referencing the `ward` table. All stored attributes from the conceptual model are included: `name` for the device's common name, `type` for its category, and `udi` for the Unique Device Identifier. No cascade rule is added here because `MedicalEquipment` is a strong entity whose existence does not depend on the ward — it can conceptually be reassigned rather than deleted.
+**Explanation:** The DDL maps the `MedicalEquipment` entity, enforcing $R_3$ by making `ward_number` a non-null foreign key referencing the `ward` table. All stored attributes from the conceptual model are included: `name` for the device's common name, `type` for its category, and `udi` for the Unique Device Identifier. No `ON DELETE` rule is declared; MySQL's default `ON DELETE RESTRICT` applies intentionally — a ward cannot be deleted while equipment is assigned to it, reflecting that equipment must be explicitly reassigned or removed before a ward can be decommissioned.
 
 ### 2.7 CREATE TABLE: medication_inventory
 
@@ -291,7 +291,7 @@ CREATE TABLE medication_inventory (
 
 *CREATE TABLE medication_inventory execution.*
 
-**Explanation:** Maps the `MedicationInventory` entity. The `ward_number` foreign key implements relationship $R_4$, ensuring all stock belongs to a specific ward. All stored attributes from the conceptual model are included: `identifier` for the standard drug code, `package_insert` as `TEXT` for the medication instructions (nullable since not all batches require stored inserts), and `expiration_date` as `DATE` for the expiry. No cascade rule is added because `MedicationInventory` is a strong entity independent of the ward.
+**Explanation:** Maps the `MedicationInventory` entity. The `ward_number` foreign key implements relationship $R_4$, ensuring all stock belongs to a specific ward. All stored attributes from the conceptual model are included: `identifier` for the standard drug code, `package_insert` as `TEXT` for the medication instructions (nullable since not all batches require stored inserts), and `expiration_date` as `DATE` for the expiry. No `ON DELETE` rule is declared; MySQL's default `ON DELETE RESTRICT` applies intentionally — a ward cannot be deleted while medication stock is assigned to it, ensuring no orphaned stock records are left without a ward assignment.
 
 ### 2.8 CREATE TABLE: medical_staff
 
@@ -360,7 +360,7 @@ CREATE TABLE medical_record (
 
 *CREATE TABLE medical_record execution.*
 
-**Explanation:** Maps the weak entity `MedicalRecord`. It receives a composite primary key using its local identifier (`record_id`) and the identifying parent's key (`patient_id` as FK). All stored attributes from the conceptual model are included: `admission_date` and `discharge_date` as `DATETIME` (discharge is nullable for currently admitted patients), `medical_history` and `treatments` as `TEXT`. The multivalued attribute `diagnosis` is not stored here — it is extracted into the separate `record_diagnosis` table (see Section 2.17). `ON DELETE CASCADE` is declared on the identifying FK `patient_id` because `MedicalRecord` is a weak entity: it cannot exist independently of the patient it belongs to, so deleting a patient must remove all their records.
+**Explanation:** Maps the weak entity `MedicalRecord`. It receives a composite primary key using its local identifier (`record_id`) and the identifying parent's key (`patient_id` as FK). All stored attributes from the conceptual model are included: `admission_date` and `discharge_date` as `DATETIME` (discharge is nullable for currently admitted patients), `medical_history` and `treatments` as `TEXT`. The multivalued attribute `diagnosis` is not stored here — it is extracted into the separate `record_diagnosis` table (see Section 2.17). `ON DELETE CASCADE` is declared on the identifying FK `patient_id` because `MedicalRecord` is a weak entity: it cannot exist independently of the patient it belongs to, so deleting a patient must remove all their records. The `treatments TEXT` column stores a free-text clinical narrative carried over from the HW1 conceptual model and is not redundant with the `treatment` junction table (Section 2.15), which implements the structured ternary R6 relationship between staff, patients, and records — the junction table captures which medical staff member is linked to which record, while `treatments TEXT` stores the human-readable summary of care received.
 
 ### 2.11 CREATE TABLE: doctor
 
@@ -1273,11 +1273,11 @@ SELECT staff_id FROM doctor;
 
 **Output — Execution result screenshots:**
 
-![Difference query R1\R2 execution result](./img/step4/step4_difference_r1_r2_result.png)
+![Difference query R1\\R2 execution result](./img/step4/step4_difference_r1_r2_result.png)
 
 *Difference query $R_1 \setminus R_2$ result.*
 
-![Difference query R2\R1 execution result](./img/step4/step4_difference_r2_r1_result.png)
+![Difference query R2\\R1 execution result](./img/step4/step4_difference_r2_r1_result.png)
 
 *Difference query $R_2 \setminus R_1$ result.*
 
@@ -1665,7 +1665,7 @@ VALUES (4, 'MRN-004-CORRECTED', 'Iryna', 'Moroz', 'Female', '2001-02-18');
 
 ---
 
-**Output:** Database with new values which were inserted to the tables.
+**Output:** Database with new records which were inserted to the tables.
 
 
 ---
@@ -1783,7 +1783,7 @@ The key point demonstrated by this query is that `ON UPDATE CASCADE` keeps refer
 
 ---
 
-**Output:** Updated table
+**Output:** Database some records of the tables of which were updated with the queries above.
 
 
 ---
@@ -1920,7 +1920,7 @@ The three screenshots confirm that all three tables have lost their `staff_id = 
 
 ---
 
-**Output:** Updated database
+**Output:** Database some records of the tables of which were deleted with the queries above.
 
 
 ---
