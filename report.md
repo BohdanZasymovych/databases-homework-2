@@ -13,7 +13,7 @@ For this homework, I use IntelliJ DataGrip as the IDE and run MySQL 8.4 LTS serv
 
 ![DataGrip connected to MySQL server running in Docker](./img/step0/step0_datagrip_connected.png)
 
-*DataGrip connected to MySQL.*
+*Figure 1: DataGrip connected to MySQL.*
 
 
 ---
@@ -51,6 +51,7 @@ The following rules govern the mapping of every element of the conceptual model 
 - **Candidate Keys** selected as PKs in HW1 are mapped to `PRIMARY KEY` constraints.
 - **Weak entities** (`Bed`, `MedicalRecord`) receive composite PKs formed from their local identifier plus the migrated FK from the identifying parent.
 - **Foreign keys** (from binary relationships and WET identification) are mapped using `FOREIGN KEY ... REFERENCES` constraints.
+- **Cascade rules** are declared in the original DDL: `ON DELETE CASCADE` is applied to all identifying FKs of weak entities and to all FK-based subsumption hierarchy links, reflecting the existence-dependency encoded in the conceptual model. `ON UPDATE CASCADE` is applied where PK values of parent tables may be renumbered. `ON DELETE SET NULL` is applied to optional FKs where the child row should be retained with a null reference when the parent is removed.
 - **Subsumption hierarchies** are mapped using the FK-based (table-per-type) strategy: each subclass has its own table whose PK is also a FK referencing the superclass table.
 - **Classification Entity Types (CETs)** (`category`, `role`) are mapped as `ENUM` columns in the superclass table to enforce the $\{ \text{disjoint, complete} \}$ constraints.
 - **M:N relationships** ($R_7$: MedicalRecord–MedicationInventory) and the **ternary relationship** ($R_6$: Clinical Treatment) are mapped to separate junction tables.
@@ -76,7 +77,7 @@ The following rules govern the mapping of every element of the conceptual model 
 
 ---
 
-### 1.3 Detailed Mapping: `Employee` ET → `employee` Table
+### 1.3 Detailed Mapping: `Employee` ET $\rightarrow$ `employee` Table
 
 The `Employee` entity type is selected for the detailed mapping because it is the root of the two-level subsumption hierarchy and demonstrates all key mapping principles at once: PK mapping, FK migration from a relationship ($R_1$: Ward employs Employee), and the CET attribute encoding the disjoint/complete constraint.
 
@@ -87,9 +88,9 @@ The `Employee` entity type is selected for the detailed mapping because it is th
 | `firstName` (atomic part of composite `name`) | `first_name` | `VARCHAR(50)` | `NOT NULL` | Composite name flattened into two atomic columns |
 | `lastName` (atomic part of composite `name`) | `last_name` | `VARCHAR(50)` | `NOT NULL` | Composite name flattened into two atomic columns |
 | `category` (CET: "Medical" / "Support") | `category` | `ENUM('Medical','Support')` | `NOT NULL` | CET maps to ENUM to enforce the $\{ \text{disjoint, complete} \}$ constraint; restricts column to exactly the two valid classification values |
-| FK from $R_1$ (Ward $1..1$ — $1..*$ Employee) | `ward_number` | `INT UNSIGNED` | `NOT NULL`, `FK` $\rightarrow$ `ward(ward_number)` | Many-to-one side of $R_1$ migrates the Ward PK into Employee; NOT NULL enforces total participation (every employee belongs to exactly one ward) |
+| FK from $R_1$ (Ward $1..1$ — $1..*$ Employee) | `ward_number` | `INT UNSIGNED` | `NOT NULL`, `FK` $\rightarrow$ `ward(ward_number)` `ON UPDATE CASCADE` | Many-to-one side of $R_1$ migrates the Ward PK into Employee; NOT NULL enforces total participation; ON UPDATE CASCADE ensures that if a ward is renumbered the FK value propagates automatically |
 
-**Explanation:** The `Employee` ET maps to a single `employee` table. The `staffID` candidate key becomes the PK (`staff_id`). The composite `name` attribute is decomposed into atomic `first_name` and `last_name` columns to satisfy 1NF. The CET `category` is stored as an ENUM column rather than a free-text string, which enforces the $\{ \text{disjoint, complete} \}$ constraint from HW1: only the two valid category values are accepted by the database engine, and the `NOT NULL` constraint ensures every employee is classified. The FK `ward_number` implements relationship $R_1$ by migrating the Ward PK into this table; the `NOT NULL` constraint reflects the total participation of `Employee` on the Ward side (every staff member must be assigned to exactly one ward). The subclasses `MedicalStaff` and `SupportStaff` are mapped to separate tables (see Section 1.4) whose PKs are also FKs back to `employee`, implementing the FK-based subsumption strategy.
+**Explanation:** The `Employee` ET maps to a single `employee` table. The `staffID` candidate key becomes the PK (`staff_id`). The composite `name` attribute is decomposed into atomic `first_name` and `last_name` columns to satisfy 1NF. The CET `category` is stored as an ENUM column rather than a free-text string, which enforces the $\{ \text{disjoint, complete} \}$ constraint from HW1: only the two valid category values are accepted by the database engine, and the `NOT NULL` constraint ensures every employee is classified. The FK `ward_number` implements relationship $R_1$ by migrating the Ward PK into this table; the `NOT NULL` constraint reflects the total participation of `Employee` on the Ward side (every staff member must be assigned to exactly one ward). `ON UPDATE CASCADE` is declared so that any renumbering of a ward PK automatically propagates to all matching employee rows. The subclasses `MedicalStaff` and `SupportStaff` are mapped to separate tables (see Section 1.4) whose PKs are also FKs back to `employee`, implementing the FK-based subsumption strategy.
 
 ![Schema fragment for employee table in IDE](./img/step1/step1_schema_fragment_employee.png)
 
@@ -106,19 +107,19 @@ The mappings for all remaining entity types follow the same rules demonstrated i
 |------------|-------|----|-----|---------------|
 | `Ward` | `ward` | `ward_number INT` | — | PET; columns: `specialty VARCHAR(100)`, `location VARCHAR(100)`, `capacity INT UNSIGNED`; derived `/occupancy` not stored |
 | `Patient` | `patient` | `patient_id INT` | — | `mrn` added as UNIQUE; columns: `first_name VARCHAR(50)`, `last_name VARCHAR(50)`, `gender ENUM`, `date_of_birth DATE`; derived `/age` not stored |
-| `MedicalStaff` | `medical_staff` | `staff_id INT` | `staff_id` $\rightarrow$ `employee` | Subclass of Employee; `role` ENUM encodes second CET; `specialization VARCHAR(100)` stored here |
-| `SupportStaff` | `support_staff` | `staff_id INT` | `staff_id` $\rightarrow$ `employee` | Subclass of Employee; `department VARCHAR(100)` stored here |
-| `Doctor` | `doctor` | `staff_id INT` | `staff_id` $\rightarrow$ `medical_staff` | Subclass of MedicalStaff; `medical_license_number` stored here |
-| `Nurse` | `nurse` | `staff_id INT` | `staff_id` $\rightarrow$ `medical_staff` | Subclass of MedicalStaff; `certification_level` stored here |
-| `MedicalTechnician` | `medical_technician` | `staff_id INT` | `staff_id` $\rightarrow$ `medical_staff` | Subclass of MedicalStaff; `technical_skill_set` stored here |
-| `Bed` (weak) | `bed` | `(ward_number, bed_id)` | `ward_number` $\rightarrow$ `ward`; `patient_id` $\rightarrow$ `patient` (nullable) | Composite PK; nullable FK implements $R_5$ ($0..1$ — $0..1$); columns: `number INT UNSIGNED`, `status BOOLEAN` |
+| `MedicalStaff` | `medical_staff` | `staff_id INT` | `staff_id` $\rightarrow$ `employee` ON DELETE CASCADE | Subclass of Employee; `role` ENUM encodes second CET; `specialization VARCHAR(100)` stored here |
+| `SupportStaff` | `support_staff` | `staff_id INT` | `staff_id` $\rightarrow$ `employee` ON DELETE CASCADE | Subclass of Employee; `department VARCHAR(100)` stored here |
+| `Doctor` | `doctor` | `staff_id INT` | `staff_id` $\rightarrow$ `medical_staff` ON DELETE CASCADE | Subclass of MedicalStaff; `medical_license_number` stored here |
+| `Nurse` | `nurse` | `staff_id INT` | `staff_id` $\rightarrow$ `medical_staff` ON DELETE CASCADE | Subclass of MedicalStaff; `certification_level` stored here |
+| `MedicalTechnician` | `medical_technician` | `staff_id INT` | `staff_id` $\rightarrow$ `medical_staff` ON DELETE CASCADE | Subclass of MedicalStaff; `technical_skill_set` stored here |
+| `Bed` (weak) | `bed` | `(ward_number, bed_id)` | `ward_number` $\rightarrow$ `ward` ON DELETE CASCADE; `patient_id` $\rightarrow$ `patient` ON DELETE SET NULL (nullable) | Composite PK; identifying FK has CASCADE (weak entity); optional FK uses SET NULL so bed becomes vacant if patient deleted |
 | `MedicalEquipment` | `medical_equipment` | `equipment_id INT` | `ward_number` $\rightarrow$ `ward` | FK implements $R_3$; columns: `name VARCHAR(100)`, `type VARCHAR(100)`, `udi VARCHAR(50)` |
 | `MedicationInventory` | `medication_inventory` | `stock_id INT` | `ward_number` $\rightarrow$ `ward` | FK implements $R_4$; columns: `identifier VARCHAR(50)`, `package_insert TEXT`, `expiration_date DATE` |
-| `MedicalRecord` (weak) | `medical_record` | `(patient_id, record_id)` | `patient_id` $\rightarrow$ `patient` | Composite PK; FK implements WET identification; columns: `admission_date DATETIME`, `discharge_date DATETIME` (nullable), `medical_history TEXT`, `treatments TEXT` |
-| `diagnosis` (multivalued attr on MedicalRecord) | `record_diagnosis` | `(patient_id, record_id, diagnosis)` | `(patient_id, record_id)` $\rightarrow$ `medical_record` | Multivalued attribute extracted to separate table, same rule as `shifts` $\rightarrow$ `staff_shift` |
-| `shifts` (multivalued attr on MedicalStaff) | `staff_shift` | `(staff_id, shift)` | `staff_id` $\rightarrow$ `medical_staff` | Multivalued attribute extracted to separate table |
-| $R_6$ Clinical Treatment (ternary) | `treatment` | `(staff_id, patient_id, record_id)` | `staff_id` $\rightarrow$ `medical_staff`; `(patient_id, record_id)` $\rightarrow$ `medical_record` | Ternary $M:N:1 \rightarrow$ junction table |
-| $R_7$ MedicalRecord–MedicationInventory ($M:N$) | `prescription` | `(patient_id, record_id, stock_id)` | `(patient_id, record_id)` $\rightarrow$ `medical_record`; `stock_id` $\rightarrow$ `medication_inventory` | $M:N$ relationship $\rightarrow$ junction table |
+| `MedicalRecord` (weak) | `medical_record` | `(patient_id, record_id)` | `patient_id` $\rightarrow$ `patient` ON DELETE CASCADE | Composite PK; identifying FK has CASCADE (weak entity); columns: `admission_date DATETIME`, `discharge_date DATETIME` (nullable), `medical_history TEXT`, `treatments TEXT` |
+| `diagnosis` (multivalued attr on MedicalRecord) | `record_diagnosis` | `(patient_id, record_id, diagnosis)` | `(patient_id, record_id)` $\rightarrow$ `medical_record` ON DELETE CASCADE ON UPDATE CASCADE | Multivalued attribute extracted to separate table, same rule as `shifts` $\rightarrow$ `staff_shift` |
+| `shifts` (multivalued attr on MedicalStaff) | `staff_shift` | `(staff_id, shift)` | `staff_id` $\rightarrow$ `medical_staff` ON DELETE CASCADE | Multivalued attribute extracted to separate table |
+| $R_6$ Clinical Treatment (ternary) | `treatment` | `(staff_id, patient_id, record_id)` | `staff_id` $\rightarrow$ `medical_staff` ON DELETE CASCADE; `(patient_id, record_id)` $\rightarrow$ `medical_record` ON DELETE CASCADE | Ternary $M:N:1 \rightarrow$ junction table |
+| $R_7$ MedicalRecord–MedicationInventory ($M:N$) | `prescription` | `(patient_id, record_id, stock_id)` | `(patient_id, record_id)` $\rightarrow$ `medical_record` ON DELETE CASCADE; `stock_id` $\rightarrow$ `medication_inventory` | $M:N$ relationship $\rightarrow$ junction table |
 
 **Outputs:** Full logical model of the database
 
@@ -179,11 +180,11 @@ CREATE TABLE ward (
 ```sql
 CREATE TABLE patient (
     patient_id    INT UNSIGNED PRIMARY KEY,
-    mrn           VARCHAR(50)               UNIQUE NOT NULL,
-    first_name    VARCHAR(50)               NOT NULL,
-    last_name     VARCHAR(50)               NOT NULL,
+    mrn           VARCHAR(50)                  UNIQUE NOT NULL,
+    first_name    VARCHAR(50)                  NOT NULL,
+    last_name     VARCHAR(50)                  NOT NULL,
     gender        ENUM('Male','Female','Other') NOT NULL,
-    date_of_birth DATE                      NOT NULL
+    date_of_birth DATE                         NOT NULL
 );
 ```
 
@@ -201,12 +202,13 @@ CREATE TABLE patient (
 
 ```sql
 CREATE TABLE employee (
-    staff_id   INT UNSIGNED PRIMARY KEY,
-    first_name VARCHAR(50)            NOT NULL,
-    last_name  VARCHAR(50)            NOT NULL,
-    category   ENUM('Medical','Support') NOT NULL,
-    ward_number INT UNSIGNED          NOT NULL,
+    staff_id    INT UNSIGNED             PRIMARY KEY,
+    first_name  VARCHAR(50)              NOT NULL,
+    last_name   VARCHAR(50)              NOT NULL,
+    category    ENUM('Medical','Support') NOT NULL,
+    ward_number INT UNSIGNED             NOT NULL,
     FOREIGN KEY (ward_number) REFERENCES ward(ward_number)
+        ON UPDATE CASCADE
 );
 ```
 
@@ -216,7 +218,7 @@ CREATE TABLE employee (
 
 *CREATE TABLE employee execution.*
 
-**Explanation:** As detailed in Step 1.3, this maps the `Employee` superclass. The composite `name` is flattened into atomic columns, the CET is enforced via the `ENUM` datatype, and total participation in $R_1$ is enforced via the `NOT NULL` constraint on the `ward_number` foreign key.
+**Explanation:** As detailed in Step 1.3, this maps the `Employee` superclass. The composite `name` is flattened into atomic columns, the CET is enforced via the `ENUM` datatype, and total participation in $R_1$ is enforced via the `NOT NULL` constraint on the `ward_number` foreign key. `ON UPDATE CASCADE` is declared so that renumbering a ward PK automatically propagates to all matching employee rows, keeping referential integrity without extra `UPDATE` statements on `employee`.
 
 ### 2.5 CREATE TABLE: bed
 
@@ -230,8 +232,10 @@ CREATE TABLE bed (
     number      INT UNSIGNED NOT NULL,
     status      BOOLEAN      NOT NULL DEFAULT FALSE,
     PRIMARY KEY (ward_number, bed_id),
-    FOREIGN KEY (ward_number) REFERENCES ward(ward_number),
-    FOREIGN KEY (patient_id)  REFERENCES patient(patient_id)
+    FOREIGN KEY (ward_number) REFERENCES ward(ward_number)
+        ON DELETE CASCADE,
+    FOREIGN KEY (patient_id) REFERENCES patient(patient_id)
+        ON DELETE SET NULL
 );
 ```
 
@@ -241,7 +245,7 @@ CREATE TABLE bed (
 
 *CREATE TABLE bed execution.*
 
-**Explanation:** The weak entity `Bed` is mapped using a composite primary key formed from its local `bed_id` and the parent's `ward_number`. Relationship $R_5$ ($0..1$) is implemented via the nullable `patient_id` foreign key. The stored attributes `number` (the visible bed label) and `status` (occupancy flag, `TRUE` = occupied) are included from the conceptual model. `status` defaults to `FALSE` (unoccupied) reflecting a newly created bed with no patient assigned.
+**Explanation:** The weak entity `Bed` is mapped using a composite primary key formed from its local `bed_id` and the parent's `ward_number`. The stored attributes `number` (the visible bed label) and `status` (occupancy flag, `TRUE` = occupied) are included from the conceptual model. `status` defaults to `FALSE` reflecting a newly created unoccupied bed. `ON DELETE CASCADE` on the identifying FK `ward_number` reflects the existence-dependency of `Bed` on `Ward` from the conceptual model: if a ward is removed, all its beds are removed too. The optional FK `patient_id` uses `ON DELETE SET NULL` so that if a patient record is deleted the bed simply becomes vacant rather than being deleted — this correctly models the $0..1$ optional participation of `Patient` in $R_5$.
 
 ### 2.6 CREATE TABLE: medical_equipment
 
@@ -264,7 +268,7 @@ CREATE TABLE medical_equipment (
 
 *CREATE TABLE medical_equipment execution.*
 
-**Explanation:** The DDL maps the `MedicalEquipment` entity, enforcing $R_3$ by making `ward_number` a non-null foreign key referencing the `ward` table. All stored attributes from the conceptual model are included: `name` for the device's common name, `type` for its category, and `udi` for the Unique Device Identifier.
+**Explanation:** The DDL maps the `MedicalEquipment` entity, enforcing $R_3$ by making `ward_number` a non-null foreign key referencing the `ward` table. All stored attributes from the conceptual model are included: `name` for the device's common name, `type` for its category, and `udi` for the Unique Device Identifier. No cascade rule is added here because `MedicalEquipment` is a strong entity whose existence does not depend on the ward — it can conceptually be reassigned rather than deleted.
 
 ### 2.7 CREATE TABLE: medication_inventory
 
@@ -287,7 +291,7 @@ CREATE TABLE medication_inventory (
 
 *CREATE TABLE medication_inventory execution.*
 
-**Explanation:** Maps the `MedicationInventory` entity. The `ward_number` foreign key implements relationship $R_4$, ensuring all stock belongs to a specific ward. All stored attributes from the conceptual model are included: `identifier` for the standard drug code, `package_insert` as `TEXT` for the medication instructions (nullable since not all batches require stored inserts), and `expiration_date` as `DATE` for the expiry.
+**Explanation:** Maps the `MedicationInventory` entity. The `ward_number` foreign key implements relationship $R_4$, ensuring all stock belongs to a specific ward. All stored attributes from the conceptual model are included: `identifier` for the standard drug code, `package_insert` as `TEXT` for the medication instructions (nullable since not all batches require stored inserts), and `expiration_date` as `DATE` for the expiry. No cascade rule is added because `MedicationInventory` is a strong entity independent of the ward.
 
 ### 2.8 CREATE TABLE: medical_staff
 
@@ -299,6 +303,7 @@ CREATE TABLE medical_staff (
     role           ENUM('Doctor','Nurse','Technician') NOT NULL,
     specialization VARCHAR(100) NOT NULL,
     FOREIGN KEY (staff_id) REFERENCES employee(staff_id)
+        ON DELETE CASCADE
 );
 ```
 
@@ -308,7 +313,7 @@ CREATE TABLE medical_staff (
 
 *CREATE TABLE medical_staff execution.*
 
-**Explanation:** Implements the FK-based subsumption strategy. The PK `staff_id` is also a FK referencing the `employee` superclass. The `role` CET is mapped as an `ENUM` to enforce disjoint/complete constraints. The `specialization` attribute is stored here as it is a shared attribute of `MedicalStaff` applicable across all its subclasses.
+**Explanation:** Implements the FK-based subsumption strategy. The PK `staff_id` is also a FK referencing the `employee` superclass. The `role` CET is mapped as an `ENUM` to enforce disjoint/complete constraints. The `specialization` attribute is stored here as it is a shared attribute of `MedicalStaff` applicable across all its subclasses. `ON DELETE CASCADE` is declared because a `medical_staff` row is a specialisation of an `employee` row — it cannot exist without its superclass row, so deleting an employee must automatically delete the matching medical_staff record.
 
 ### 2.9 CREATE TABLE: support_staff
 
@@ -319,6 +324,7 @@ CREATE TABLE support_staff (
     staff_id   INT UNSIGNED PRIMARY KEY,
     department VARCHAR(100) NOT NULL,
     FOREIGN KEY (staff_id) REFERENCES employee(staff_id)
+        ON DELETE CASCADE
 );
 ```
 
@@ -328,7 +334,7 @@ CREATE TABLE support_staff (
 
 *CREATE TABLE support_staff execution.*
 
-**Explanation:** Follows the same FK-based subsumption strategy as `medical_staff`, where `staff_id` acts as both the primary key and the foreign key to `employee`. The `department` attribute is the specific stored attribute of `SupportStaff` from the conceptual model.
+**Explanation:** Follows the same FK-based subsumption strategy as `medical_staff`, where `staff_id` acts as both the primary key and the foreign key to `employee`. The `department` attribute is the specific stored attribute of `SupportStaff` from the conceptual model. `ON DELETE CASCADE` is declared for the same reason as `medical_staff`: the subclass record has no meaning without its superclass row.
 
 ### 2.10 CREATE TABLE: medical_record
 
@@ -344,6 +350,7 @@ CREATE TABLE medical_record (
     treatments      TEXT,
     PRIMARY KEY (patient_id, record_id),
     FOREIGN KEY (patient_id) REFERENCES patient(patient_id)
+        ON DELETE CASCADE
 );
 ```
 
@@ -353,7 +360,7 @@ CREATE TABLE medical_record (
 
 *CREATE TABLE medical_record execution.*
 
-**Explanation:** Maps the weak entity `MedicalRecord`. It receives a composite primary key using its local identifier (`record_id`) and the identifying parent's key (`patient_id` as FK). All stored attributes from the conceptual model are included: `admission_date` and `discharge_date` as `DATETIME` (discharge is nullable for currently admitted patients), `medical_history` and `treatments` as `TEXT`. The multivalued attribute `diagnosis` is not stored here — it is extracted into the separate `record_diagnosis` table (see Section 2.17).
+**Explanation:** Maps the weak entity `MedicalRecord`. It receives a composite primary key using its local identifier (`record_id`) and the identifying parent's key (`patient_id` as FK). All stored attributes from the conceptual model are included: `admission_date` and `discharge_date` as `DATETIME` (discharge is nullable for currently admitted patients), `medical_history` and `treatments` as `TEXT`. The multivalued attribute `diagnosis` is not stored here — it is extracted into the separate `record_diagnosis` table (see Section 2.17). `ON DELETE CASCADE` is declared on the identifying FK `patient_id` because `MedicalRecord` is a weak entity: it cannot exist independently of the patient it belongs to, so deleting a patient must remove all their records.
 
 ### 2.11 CREATE TABLE: doctor
 
@@ -364,6 +371,7 @@ CREATE TABLE doctor (
     staff_id               INT UNSIGNED PRIMARY KEY,
     medical_license_number VARCHAR(100) NOT NULL UNIQUE,
     FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
+        ON DELETE CASCADE
 );
 ```
 
@@ -373,7 +381,7 @@ CREATE TABLE doctor (
 
 *CREATE TABLE doctor execution.*
 
-**Explanation:** Maps the second-level subclass `Doctor`. The PK is a FK to `medical_staff`, and the specific attribute `medical_license_number` is correctly stored here with appropriate datatypes.
+**Explanation:** Maps the second-level subclass `Doctor`. The PK is a FK to `medical_staff`, and the specific attribute `medical_license_number` is correctly stored here. `ON DELETE CASCADE` is declared because the `doctor` row is a specialisation of a `medical_staff` row and cannot exist without it — deleting a medical_staff member automatically removes their doctor record.
 
 ### 2.12 CREATE TABLE: nurse
 
@@ -381,9 +389,10 @@ CREATE TABLE doctor (
 
 ```sql
 CREATE TABLE nurse (
-    staff_id           INT UNSIGNED PRIMARY KEY,
-    certification_level VARCHAR(50) NOT NULL,
+    staff_id            INT UNSIGNED PRIMARY KEY,
+    certification_level VARCHAR(50)  NOT NULL,
     FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
+        ON DELETE CASCADE
 );
 ```
 
@@ -393,7 +402,7 @@ CREATE TABLE nurse (
 
 *CREATE TABLE nurse execution.*
 
-**Explanation:** Maps the subclass `Nurse`. `staff_id` links back to `medical_staff`, and the `certification_level` attribute is assigned an appropriate string datatype.
+**Explanation:** Maps the subclass `Nurse`. `staff_id` links back to `medical_staff`, and the `certification_level` attribute is assigned an appropriate string datatype. `ON DELETE CASCADE` is declared for the same reason as `doctor`: the nurse row cannot exist without its parent medical_staff row.
 
 ### 2.13 CREATE TABLE: medical_technician
 
@@ -401,9 +410,10 @@ CREATE TABLE nurse (
 
 ```sql
 CREATE TABLE medical_technician (
-    staff_id          INT UNSIGNED PRIMARY KEY,
-    technical_skill_set VARCHAR(255) NOT NULL,
+    staff_id            INT UNSIGNED  PRIMARY KEY,
+    technical_skill_set VARCHAR(255)  NOT NULL,
     FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
+        ON DELETE CASCADE
 );
 ```
 
@@ -413,7 +423,7 @@ CREATE TABLE medical_technician (
 
 *CREATE TABLE medical_technician execution.*
 
-**Explanation:** Maps the subclass `MedicalTechnician`, properly applying the foreign key relationship to the superclass and storing its specific attributes.
+**Explanation:** Maps the subclass `MedicalTechnician`, properly applying the foreign key relationship to the superclass and storing its specific attributes. `ON DELETE CASCADE` ensures the subclass record is removed when the parent medical_staff row is deleted.
 
 ### 2.14 CREATE TABLE: staff_shift
 
@@ -425,6 +435,7 @@ CREATE TABLE staff_shift (
     shift    VARCHAR(50),
     PRIMARY KEY (staff_id, shift),
     FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
+        ON DELETE CASCADE
 );
 ```
 
@@ -434,7 +445,7 @@ CREATE TABLE staff_shift (
 
 *CREATE TABLE staff_shift execution.*
 
-**Explanation:** The multivalued attribute `shifts` is extracted into this separate table. The composite PK combines the FK referencing the parent (`staff_id`) and the attribute value itself.
+**Explanation:** The multivalued attribute `shifts` is extracted into this separate table. The composite PK combines the FK referencing the parent (`staff_id`) and the attribute value itself. `ON DELETE CASCADE` is declared so that all shift records for a staff member are automatically removed when the staff member is deleted — shift rows have no meaning without the person they belong to.
 
 ### 2.15 CREATE TABLE: treatment
 
@@ -446,8 +457,10 @@ CREATE TABLE treatment (
     patient_id INT UNSIGNED,
     record_id  INT UNSIGNED,
     PRIMARY KEY (staff_id, patient_id, record_id),
-    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id),
+    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
+        ON DELETE CASCADE,
     FOREIGN KEY (patient_id, record_id) REFERENCES medical_record(patient_id, record_id)
+        ON DELETE CASCADE
 );
 ```
 
@@ -457,7 +470,7 @@ CREATE TABLE treatment (
 
 *CREATE TABLE treatment execution.*
 
-**Explanation:** The ternary relationship $R_6$ (Clinical Treatment) is mapped to a junction table. The PK is a composite of the FKs from the participating entities (`medical_staff` and `medical_record`).
+**Explanation:** The ternary relationship $R_6$ (Clinical Treatment) is mapped to a junction table. The PK is a composite of the FKs from the participating entities (`medical_staff` and `medical_record`). `ON DELETE CASCADE` is declared on both FKs so that treatment records are automatically removed when either the associated staff member or the associated medical record is deleted, keeping the junction table free of orphaned rows.
 
 ### 2.16 CREATE TABLE: prescription
 
@@ -469,7 +482,8 @@ CREATE TABLE prescription (
     record_id  INT UNSIGNED,
     stock_id   INT UNSIGNED,
     PRIMARY KEY (patient_id, record_id, stock_id),
-    FOREIGN KEY (patient_id, record_id) REFERENCES medical_record(patient_id, record_id),
+    FOREIGN KEY (patient_id, record_id) REFERENCES medical_record(patient_id, record_id)
+        ON DELETE CASCADE,
     FOREIGN KEY (stock_id) REFERENCES medication_inventory(stock_id)
 );
 ```
@@ -480,7 +494,7 @@ CREATE TABLE prescription (
 
 *CREATE TABLE prescription execution.*
 
-**Explanation:** The $M:N$ relationship $R_7$ is resolved via a junction table. It features a composite PK constructed from the composite FK to `medical_record` and the FK to `medication_inventory`.
+**Explanation:** The $M:N$ relationship $R_7$ is resolved via a junction table. It features a composite PK constructed from the composite FK to `medical_record` and the FK to `medication_inventory`. `ON DELETE CASCADE` is declared on the medical_record FK so that all prescription rows are removed when the associated record is deleted. No cascade is declared on the medication_inventory FK because a medication batch being removed from stock does not necessarily invalidate historical prescription records.
 
 ### 2.17 CREATE TABLE: record_diagnosis
 
@@ -526,8 +540,8 @@ The data across all 16 tables has been planned to satisfy the requirements for S
 
 - **Step 4 (Select):** The `doctor` and `nurse` tables have rows with a compatible single-column schema (`staff_id`), enabling Union, Intersection, and Difference queries across two genuinely different source relations ($R_1 \neq R_2$). The `ward` table has 3 rows and `medication_inventory` has 3 rows, producing 9 combinations for the Cartesian Product. The `employee` and `medical_staff` tables have enough rows with varied attribute values to demonstrate Selection, Projection, and ThetaJoin.
 - **Step 5 (Insert):** Sufficient existing rows in `ward`, `employee`, and `medical_staff` to demonstrate simple and complex INSERT operations without violating uniqueness constraints. An existing row in `patient` provides the target for a REPLACE demonstration.
-- **Step 6 (Update):** The `employee` table has a FK (`ward_number`) referencing `ward`, supporting a CASCADE UPDATE of the ward PK that propagates to employee records.
-- **Step 7 (Delete):** The `employee` $\rightarrow$ `medical_staff` $\rightarrow$ `doctor` FK chain supports a CASCADE DELETE: deleting an `employee` row automatically removes the linked `medical_staff` and `doctor` rows via ON DELETE CASCADE.
+- **Step 6 (Update):** The `employee` table has a FK (`ward_number`) referencing `ward` with `ON UPDATE CASCADE`, supporting a cascade UPDATE of the ward PK that propagates to employee records.
+- **Step 7 (Delete):** The `employee` $\rightarrow$ `medical_staff` $\rightarrow$ `doctor` FK chain with `ON DELETE CASCADE` supports a CASCADE DELETE: deleting an `employee` row automatically removes the linked `medical_staff` and `doctor` rows.
 
 ### 3.2 Data Files and Upload Order
 
@@ -1289,18 +1303,24 @@ SELECT staff_id FROM doctor;
 
 `medication_inventory` ($R_2$):
 
-| stock_id | ward_number | identifier | package_insert        | expiration_date |
-|----------|-------------|------------|-----------------------|-----------------|
-| 1        | 1           | NDC-12345  | Take twice daily      | 2026-12-31      |
-| 2        | 2           | NDC-67890  | Take once daily       | 2027-06-30      |
-| 3        | 1           | NDC-11223  | Take three times daily | 2026-09-15     |
+| stock_id | ward_number | identifier | package_insert         | expiration_date |
+|----------|-------------|------------|------------------------|-----------------|
+| 1        | 1           | NDC-12345  | Take twice daily       | 2026-12-31      |
+| 2        | 2           | NDC-67890  | Take once daily        | 2027-06-30      |
+| 3        | 1           | NDC-11223  | Take three times daily | 2026-09-15      |
 
 **Query:**
 
 ```sql
-SELECT w.ward_number   AS ward_number,
-       mi.stock_id     AS stock_id,
-       mi.ward_number  AS stock_home_ward
+SELECT w.ward_number      AS ward_number,
+       w.specialty        AS ward_specialty,
+       w.location         AS ward_location,
+       w.capacity         AS ward_capacity,
+       mi.stock_id        AS stock_id,
+       mi.ward_number     AS stock_home_ward,
+       mi.identifier      AS drug_code,
+       mi.package_insert  AS instructions,
+       mi.expiration_date AS expires
 FROM ward AS w
 CROSS JOIN medication_inventory AS mi;
 ```
@@ -1311,7 +1331,7 @@ CROSS JOIN medication_inventory AS mi;
 
 *Cartesian product query result.*
 
-**Explanation of correctness:** `CROSS JOIN` produces every ordered pair from $R_1 \times R_2$. With $|R_1| = 3$ and $|R_2| = 3$, the result contains $|R_1| \times |R_2| = 9$ rows, as confirmed by the output. Each of the three wards (1, 2, 3) is paired with each of the three stock items (stock_id 1, 2, 3).
+**Explanation of correctness:** `CROSS JOIN` produces every ordered pair from $R_1 \times R_2$. With $|R_1| = 3$ and $|R_2| = 3$, the result contains $|R_1| \times |R_2| = 9$ rows, as confirmed by the output. Each of the three wards (1, 2, 3) is paired with each of the three stock items (stock_id 1, 2, 3). All attributes from both source relations are present in the result, reflecting the full schema of $R_1 \times R_2$.
 
 ---
 
@@ -1435,7 +1455,8 @@ SELECT e.staff_id,
        e.first_name,
        e.last_name,
        e.ward_number,
-       ms.role
+       ms.role,
+       ms.specialization
 FROM employee AS e, medical_staff AS ms
 WHERE e.staff_id = ms.staff_id
   AND e.ward_number <> 2;
@@ -1447,7 +1468,7 @@ WHERE e.staff_id = ms.staff_id
 
 *ThetaJoin query result.*
 
-**Explanation of correctness:** A ThetaJoin is formally defined as a Cartesian product followed by a selection under predicate $\theta$. The SQL form `FROM $R_1$, $R_2$ WHERE $\theta$` makes this two-phase structure explicit. The equality condition `e.staff_id = ms.staff_id` narrows the cross product to the 4 matched pairs where an employee row corresponds to a medical staff row (staff_id 1, 2, 3, 4). The inequality condition `e.ward_number <> 2` then eliminates staff_id 3 (Olena Petrenko, Nurse, ward 2) and staff_id 4 (Dmytro Savchenko, Technician, ward 2). Support staff (staff_id 5 and 6) are absent from `medical_staff` entirely and therefore produce no matching pairs regardless of the ward condition. The two remaining rows — Anna Kovalenko (Doctor, ward 1) and Ivan Shevchenko (Doctor, ward 1) — are the only tuples that satisfy both components of $\theta$ simultaneously. It is exactly what we got as the result of the query, so it is correct.
+**Explanation of correctness:** A ThetaJoin is formally defined as a Cartesian product followed by a selection under predicate $\theta$. The SQL form `FROM $R_1$, $R_2$ WHERE $\theta$` makes this two-phase structure explicit. The equality condition `e.staff_id = ms.staff_id` narrows the cross product to the 4 matched pairs where an employee row corresponds to a medical staff row (staff_id 1, 2, 3, 4). The inequality condition `e.ward_number <> 2` then eliminates staff_id 3 (Olena Petrenko, Nurse, ward 2) and staff_id 4 (Dmytro Savchenko, Technician, ward 2). Support staff (staff_id 5 and 6) are absent from `medical_staff` entirely and therefore produce no matching pairs regardless of the ward condition. The two remaining rows — Anna Kovalenko (Doctor, Cardiology, ward 1) and Ivan Shevchenko (Doctor, Neurology, ward 1) — are the only tuples that satisfy both components of $\theta$ simultaneously. It is exactly what we got as the result of the query, so it is correct.
 
 ---
 
@@ -1697,33 +1718,7 @@ WHERE staff_id = 3;
 
 ### 6.2 Cascade UPDATE Query — Primary Key Updated in Parent, Foreign Key Cascades to Child
 
-**Objective:** This subsection demonstrates a cascade `UPDATE` that modifies a `PRIMARY KEY` value in the `ward` parent table and automatically propagates the new value into the `ward_number` `FOREIGN KEY` column of the `employee` child table, without any additional `UPDATE` statement on `employee`.
-
-To enable this behaviour, the `FOREIGN KEY` constraint on `employee.ward_number` must be declared with `ON UPDATE CASCADE`. The original DDL from Step 2 defined this FK without an explicit cascade rule (which defaults to `RESTRICT`). Therefore, the first action in this step is to re-declare the constraint with the required rule.
-
-#### 6.2.1 Prerequisite: Re-declare the FK with ON UPDATE CASCADE
-
-**Query:**
-
-```sql
-ALTER TABLE employee
-    DROP FOREIGN KEY employee_ibfk_1;
-
-ALTER TABLE employee
-    ADD CONSTRAINT fk_employee_ward
-        FOREIGN KEY (ward_number) REFERENCES ward (ward_number)
-            ON UPDATE CASCADE;
-```
-
-**Output — Execution result screenshot:**
-
-![FK re-declaration execution result](./img/step6/step6_update_cascade_fk_alter_execution.png)
-
-*FK re-declaration execution result.*
-
-**Explanation:** The first `ALTER` removes the implicitly created FK constraint (MySQL names it `employee_ibfk_1` by default — the exact name can be verified with `SHOW CREATE TABLE employee`). The second `ALTER` re-adds the same logical constraint with `ON UPDATE CASCADE` appended. From this point forward, any change to `ward.ward_number` will be automatically reflected in every matching `employee.ward_number` row, without a separate `UPDATE` on `employee`.
-
-#### 6.2.2 Execute cascade UPDATE query
+**Objective:** This subsection demonstrates a cascade `UPDATE` that modifies a `PRIMARY KEY` value in the `ward` parent table and automatically propagates the new value into the `ward_number` `FOREIGN KEY` column of the `employee` child table, without any additional `UPDATE` statement on `employee`. The `ON UPDATE CASCADE` rule was declared in the original DDL (Step 2.4), so no schema alteration is required before running this query.
 
 **Natural language description:** Renumber ward 4 to ward 40 to reflect a hospital wing reassignment. All employees currently assigned to ward 4 must automatically be reassigned to ward 40.
 
@@ -1750,7 +1745,7 @@ ALTER TABLE employee
 | 6        | Iryna      | Lysenko     | Support  | 2           |
 | 7        | Sofiia     | Hryshchenko | Medical  | 4           |
 
-Ward 4 is the target for the renumbering: it was created in Step 5.1 and is referenced only by `employee` (staff_id = 7). No rows in `bed`, `medical_equipment`, or `medication_inventory` reference `ward_number = 4`, so their default-`RESTRICT` FKs will not block the update.
+Ward 4 is the target for the renumbering: it was created in Step 5.1 and is referenced only by `employee` (staff_id = 7). No rows in `bed`, `medical_equipment`, or `medication_inventory` reference `ward_number = 4`, so those FK constraints will not be triggered.
 
 **Query:**
 
@@ -1844,41 +1839,7 @@ WHERE staff_id = 3
 
 ### 7.2 Cascade DELETE Query — Deletion from Parent Propagates Through FK Chain to Multiple Child Tables
 
-The FK dependency chain is: `doctor.staff_id` $\rightarrow$ `medical_staff.staff_id` $\rightarrow$ `employee.staff_id`. For `ON DELETE CASCADE` to propagate automatically, both FK constraints in this chain must be declared with `ON DELETE CASCADE`. The original DDL from Step 2 defined these FKs with the default `RESTRICT` behaviour. Therefore, the first action is to re-declare both constraints.
-
-#### 7.2.1 Prerequisite: Re-declare FK Constraints with ON DELETE CASCADE
-
-**Query:**
-
-```sql
-ALTER TABLE medical_staff
-    DROP FOREIGN KEY medical_staff_ibfk_1;
-
-ALTER TABLE medical_staff
-    ADD CONSTRAINT fk_medical_staff_employee
-        FOREIGN KEY (staff_id) REFERENCES employee (staff_id)
-            ON DELETE CASCADE;
-
-ALTER TABLE doctor
-    DROP FOREIGN KEY doctor_ibfk_1;
-
-ALTER TABLE doctor
-    ADD CONSTRAINT fk_doctor_medical_staff
-        FOREIGN KEY (staff_id) REFERENCES medical_staff (staff_id)
-            ON DELETE CASCADE;
-```
-
-**Output — Execution result screenshot:**
-
-![FK re-declaration execution result](./img/step7/step7_delete_cascade_fk_alter_execution.png)
-
-*FK re-declaration execution result.*
-
-**Explanation:** The exact auto-generated constraint names (`medical_staff_ibfk_1`, `doctor_ibfk_1`) can be verified with `SHOW CREATE TABLE medical_staff` and `SHOW CREATE TABLE doctor` before running the `DROP FOREIGN KEY` statements. After these `ALTER TABLE` operations, the deletion of any `employee` row will automatically propagate: `employee` $\rightarrow$ `medical_staff` $\rightarrow$ `doctor`.
-
-> **Note on sibling FK constraints:** `staff_shift` and `treatment` also reference `medical_staff.staff_id`. Because neither of those tables has any rows for `staff_id = 7` (the target), their default-`RESTRICT` constraints will not block the cascade — `RESTRICT` only fires when matching child rows actually exist.
-
-#### 7.2.2 Cascade DELETE Query
+The FK dependency chain is: `doctor.staff_id` $\rightarrow$ `medical_staff.staff_id` $\rightarrow$ `employee.staff_id`. Both FK constraints in this chain were declared with `ON DELETE CASCADE` in the original DDL (Step 2.8 and Step 2.11), so the cascade propagates automatically without any schema alteration.
 
 **Natural language description:** Remove the record of doctor Sofiia Hryshchenko (staff_id = 7) from the hospital system entirely. Deleting her from `employee` must automatically remove her `medical_staff` and `doctor` rows via the cascade chain, so that no orphaned subclass records remain.
 
@@ -1949,9 +1910,9 @@ WHERE staff_id = 7;
 
 **Explanation of correctness:** A single `DELETE FROM employee WHERE staff_id = 7` is issued. The MySQL engine processes the cascade chain in order:
 
-- The row `(7, 'Sofiia', 'Hryshchenko', 'Medical', 40)` is deleted from `employee`. This triggers the `ON DELETE CASCADE` on `medical_staff.fk_medical_staff_employee`.
+- The row `(7, 'Sofiia', 'Hryshchenko', 'Medical', 40)` is deleted from `employee`. This triggers the `ON DELETE CASCADE` on `medical_staff.staff_id`.
 
-- The matching row `(7, 'Doctor', 'Cardiology')` is automatically deleted from `medical_staff`. This in turn triggers the `ON DELETE CASCADE` on `doctor.fk_doctor_medical_staff`.
+- The matching row `(7, 'Doctor', 'Cardiology')` is automatically deleted from `medical_staff`. This in turn triggers the `ON DELETE CASCADE` on `doctor.staff_id`.
 
 - The matching row `(7, 'LIC-UA-10236')` is automatically deleted from `doctor`. No further FK chains exist beyond this level.
 
@@ -1967,11 +1928,11 @@ The three screenshots confirm that all three tables have lost their `staff_id = 
 
 ## Step 8: Conclusive Remarks
 
-MySQL was a good fit for the medical ward domain. `PRIMARY KEY`, `FOREIGN KEY`, and `ENUM` constraints let the database enforce the rules from the conceptual model directly, without any extra code. The set-theoretic operators (`UNION`, `INTERSECT`, `EXCEPT`, `CROSS JOIN`) mapped directly to relational algebra, making the Step 4 queries easy to write and read. `ON UPDATE CASCADE` and `ON DELETE CASCADE` were especially useful: a single `DELETE FROM employee` automatically removed the linked rows in `medical_staff` and `doctor`, and a single `UPDATE ward` updated all matching employee records. This kept the data consistent without writing multiple coordinated statements.
+MySQL was a good fit for the medical ward domain. `PRIMARY KEY`, `FOREIGN KEY`, and `ENUM` constraints let the database enforce the rules from the conceptual model directly, without any extra code. The set-theoretic operators (`UNION`, `INTERSECT`, `EXCEPT`, `CROSS JOIN`) mapped directly to relational algebra, making the Step 4 queries easy to write and read. `ON UPDATE CASCADE` and `ON DELETE CASCADE` were especially useful: a single `DELETE FROM employee` automatically removed the linked rows in `medical_staff` and `doctor`, and a single `UPDATE ward` updated all matching employee records. Declaring these cascade rules in the original DDL — rather than adding them later — meant that the delete and update demonstrations required no schema alterations before running, keeping the workflow clean and consistent.
 
 IntelliJ DataGrip connected to MySQL running in Docker was convenient. The schema diagram made FK relationships easy to see, and the console showed timestamped execution results that were simple to screenshot for the report.
 
-Two problems came up during the work. The `REPLACE` statement failed with a foreign-key error when the target row had child rows in other tables, because `REPLACE` deletes the old row first — this was fixed by choosing a patient with no child rows. The cascade demonstrations also required `ALTER TABLE` to re-add the FK constraints with `ON CASCADE` rules, since the original DDL did not include them. Both issues made the behavior of MySQL's referential integrity more clear in practice.
+One problem came up during the work: the `REPLACE` statement failed with a foreign-key error when the target row had child rows in other tables, because `REPLACE` deletes the old row first. This was fixed by choosing a patient with no child rows. The issue made the behavior of MySQL's referential integrity more clear in practice.
 
 
 ---
