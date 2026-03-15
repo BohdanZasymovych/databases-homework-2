@@ -1,4 +1,4 @@
-1,Doctor
-2,Doctor
-3,Nurse
-4,Technician
+1,Doctor,Cardiology
+2,Doctor,Neurology
+3,Nurse,Intensive Care
+4,Technician,Radiology

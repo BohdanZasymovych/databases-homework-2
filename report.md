@@ -1,6 +1,6 @@
 # Homework 2: SQL Queries — Medical Ward
 
-**Student:** [Full Name]  
+**Student:** [Full Name]  
 **Domain Variant:** Medical Ward
 
 
@@ -23,19 +23,15 @@ For this homework, I use IntelliJ DataGrip as the IDE and run MySQL 8.4 LTS serv
 
 ### 1.1 Input: Conceptual Model
 
-**Input:** The conceptual model developed in the homework 1. 
+**Input:** The conceptual model developed in the homework 1. 
 
 The first diagram illustrates the primary entity-relationship structure, including the weak entities (`Bed`, `MedicalRecord`), the ternary relationship $R_6$ (Clinical Treatment), and the many-to-many relationship $R_7$ (MedicalRecord–MedicationInventory). The second diagram details the subsumption hierarchies (`Employee` $\rightarrow$ `MedicalStaff`/`SupportStaff` $\rightarrow$ `Doctor`/`Nurse`/`MedicalTechnician`).
 
 ![Main conceptual model from Homework 1](./img/step1/step1_conceptual_model_main.svg)
 
-*Main conceptual model.*
-
 *Figure 1: Main conceptual model showing primary entity-relationship structure.*
 
 ![Subsumption hierarchy from Homework 1](./img/step1/step1_conceptual_model_hierarchy.svg)
-
-*Subsumption hierarchy model.*
 
 *Figure 2: Subsumption hierarchies for the Employee entity type.*
 
@@ -51,6 +47,7 @@ The following rules govern the mapping of every element of the conceptual model 
 - **Derived attributes** (`/occupancy`, `/age`) are not stored — they are omitted from the schema and computed at query time.
 - **Composite attributes** (`name`) are flattened: each atomic part (`first_name`, `last_name`) becomes a separate column.
 - The **multivalued attribute** `shifts` on `MedicalStaff` is extracted into a separate table `staff_shift`.
+- The **multivalued attribute** `diagnosis` on `MedicalRecord` is extracted into a separate table `record_diagnosis`, following the same rule applied to `shifts`.
 - **Candidate Keys** selected as PKs in HW1 are mapped to `PRIMARY KEY` constraints.
 - **Weak entities** (`Bed`, `MedicalRecord`) receive composite PKs formed from their local identifier plus the migrated FK from the identifying parent.
 - **Foreign keys** (from binary relationships and WET identification) are mapped using `FOREIGN KEY ... REFERENCES` constraints.
@@ -69,12 +66,13 @@ The following rules govern the mapping of every element of the conceptual model 
 7. `medical_staff` — FK $\rightarrow$ `employee` (subsumption)
 8. `support_staff` — FK $\rightarrow$ `employee` (subsumption)
 9. `medical_record` — FK $\rightarrow$ `patient` (weak entity)
-10. `doctor` — FK $\rightarrow$ `medical_staff` (subsumption)
-11. `nurse` — FK $\rightarrow$ `medical_staff` (subsumption)
-12. `medical_technician` — FK $\rightarrow$ `medical_staff` (subsumption)
-13. `staff_shift` — FK $\rightarrow$ `medical_staff` (multivalued attribute)
-14. `treatment` — FK $\rightarrow$ `medical_staff`; FK $\rightarrow$ `medical_record` (ternary $R_6$)
-15. `prescription` — FK $\rightarrow$ `medical_record`; FK $\rightarrow$ `medication_inventory` ($M:N$ $R_7$)
+10. `record_diagnosis` — FK $\rightarrow$ `medical_record` (multivalued attribute)
+11. `doctor` — FK $\rightarrow$ `medical_staff` (subsumption)
+12. `nurse` — FK $\rightarrow$ `medical_staff` (subsumption)
+13. `medical_technician` — FK $\rightarrow$ `medical_staff` (subsumption)
+14. `staff_shift` — FK $\rightarrow$ `medical_staff` (multivalued attribute)
+15. `treatment` — FK $\rightarrow$ `medical_staff`; FK $\rightarrow$ `medical_record` (ternary $R_6$)
+16. `prescription` — FK $\rightarrow$ `medical_record`; FK $\rightarrow$ `medication_inventory` ($M:N$ $R_7$)
 
 ---
 
@@ -95,8 +93,6 @@ The `Employee` entity type is selected for the detailed mapping because it is th
 
 ![Schema fragment for employee table in IDE](./img/step1/step1_schema_fragment_employee.png)
 
-*Schema fragment for employee table.*
-
 *Figure 3: Schema fragment for employee table in IDE.*
 
 
@@ -108,26 +104,25 @@ The mappings for all remaining entity types follow the same rules demonstrated i
 
 | Entity Type | Table | PK | FKs | Mapping Notes |
 |------------|-------|----|-----|---------------|
-| `Ward` | `ward` | `ward_number INT` | — | PET; derived `/occupancy` not stored |
-| `Patient` | `patient` | `patient_id INT` | — | `mrn` added as UNIQUE; derived `/age` not stored |
-| `MedicalStaff` | `medical_staff` | `staff_id INT` | `staff_id` $\rightarrow$ `employee` | Subclass of Employee; `role` ENUM encodes second CET |
-| `SupportStaff` | `support_staff` | `staff_id INT` | `staff_id` $\rightarrow$ `employee` | Subclass of Employee |
+| `Ward` | `ward` | `ward_number INT` | — | PET; columns: `specialty VARCHAR(100)`, `location VARCHAR(100)`, `capacity INT UNSIGNED`; derived `/occupancy` not stored |
+| `Patient` | `patient` | `patient_id INT` | — | `mrn` added as UNIQUE; columns: `first_name VARCHAR(50)`, `last_name VARCHAR(50)`, `gender ENUM`, `date_of_birth DATE`; derived `/age` not stored |
+| `MedicalStaff` | `medical_staff` | `staff_id INT` | `staff_id` $\rightarrow$ `employee` | Subclass of Employee; `role` ENUM encodes second CET; `specialization VARCHAR(100)` stored here |
+| `SupportStaff` | `support_staff` | `staff_id INT` | `staff_id` $\rightarrow$ `employee` | Subclass of Employee; `department VARCHAR(100)` stored here |
 | `Doctor` | `doctor` | `staff_id INT` | `staff_id` $\rightarrow$ `medical_staff` | Subclass of MedicalStaff; `medical_license_number` stored here |
 | `Nurse` | `nurse` | `staff_id INT` | `staff_id` $\rightarrow$ `medical_staff` | Subclass of MedicalStaff; `certification_level` stored here |
 | `MedicalTechnician` | `medical_technician` | `staff_id INT` | `staff_id` $\rightarrow$ `medical_staff` | Subclass of MedicalStaff; `technical_skill_set` stored here |
-| `Bed` (weak) | `bed` | `(ward_number, bed_id)` | `ward_number` $\rightarrow$ `ward`; `patient_id` $\rightarrow$ `patient` (nullable) | Composite PK; nullable FK implements $R_5$ ($0..1$ — $0..1$) |
-| `MedicalEquipment` | `medical_equipment` | `equipment_id INT` | `ward_number` $\rightarrow$ `ward` | FK implements $R_3$ (Ward stores Equipment) |
-| `MedicationInventory` | `medication_inventory` | `stock_id INT` | `ward_number` $\rightarrow$ `ward` | FK implements $R_4$ (Ward stocks Inventory) |
-| `MedicalRecord` (weak) | `medical_record` | `(patient_id, record_id)` | `patient_id` $\rightarrow$ `patient` | Composite PK; FK implements WET identification |
-| `shifts` (multivalued attr) | `staff_shift` | `(staff_id, shift)` | `staff_id` $\rightarrow$ `medical_staff` | Multivalued attribute extracted to separate table |
+| `Bed` (weak) | `bed` | `(ward_number, bed_id)` | `ward_number` $\rightarrow$ `ward`; `patient_id` $\rightarrow$ `patient` (nullable) | Composite PK; nullable FK implements $R_5$ ($0..1$ — $0..1$); columns: `number INT UNSIGNED`, `status BOOLEAN` |
+| `MedicalEquipment` | `medical_equipment` | `equipment_id INT` | `ward_number` $\rightarrow$ `ward` | FK implements $R_3$; columns: `name VARCHAR(100)`, `type VARCHAR(100)`, `udi VARCHAR(50)` |
+| `MedicationInventory` | `medication_inventory` | `stock_id INT` | `ward_number` $\rightarrow$ `ward` | FK implements $R_4$; columns: `identifier VARCHAR(50)`, `package_insert TEXT`, `expiration_date DATE` |
+| `MedicalRecord` (weak) | `medical_record` | `(patient_id, record_id)` | `patient_id` $\rightarrow$ `patient` | Composite PK; FK implements WET identification; columns: `admission_date DATETIME`, `discharge_date DATETIME` (nullable), `medical_history TEXT`, `treatments TEXT` |
+| `diagnosis` (multivalued attr on MedicalRecord) | `record_diagnosis` | `(patient_id, record_id, diagnosis)` | `(patient_id, record_id)` $\rightarrow$ `medical_record` | Multivalued attribute extracted to separate table, same rule as `shifts` $\rightarrow$ `staff_shift` |
+| `shifts` (multivalued attr on MedicalStaff) | `staff_shift` | `(staff_id, shift)` | `staff_id` $\rightarrow$ `medical_staff` | Multivalued attribute extracted to separate table |
 | $R_6$ Clinical Treatment (ternary) | `treatment` | `(staff_id, patient_id, record_id)` | `staff_id` $\rightarrow$ `medical_staff`; `(patient_id, record_id)` $\rightarrow$ `medical_record` | Ternary $M:N:1 \rightarrow$ junction table |
 | $R_7$ MedicalRecord–MedicationInventory ($M:N$) | `prescription` | `(patient_id, record_id, stock_id)` | `(patient_id, record_id)` $\rightarrow$ `medical_record`; `stock_id` $\rightarrow$ `medication_inventory` | $M:N$ relationship $\rightarrow$ junction table |
 
 **Outputs:** Full logical model of the database
 
 ![Full database schema in IDE — all tables and relationships](./img/step1/step1_schema_full.svg)
-
-*Full database schema.*
 
 *Figure 4: Full logical database schema mapped in the IDE.*
 
@@ -162,7 +157,10 @@ USE medical_ward;
 
 ```sql
 CREATE TABLE ward (
-    ward_number INT UNSIGNED PRIMARY KEY
+    ward_number INT UNSIGNED PRIMARY KEY,
+    specialty   VARCHAR(100) NOT NULL,
+    location    VARCHAR(100) NOT NULL,
+    capacity    INT UNSIGNED NOT NULL
 );
 ```
 
@@ -172,7 +170,7 @@ CREATE TABLE ward (
 
 *CREATE TABLE ward execution.*
 
-**Explanation:** The DDL correctly reflects the logical schema by creating the primary entity type `ward`. The `ward_number` is defined as an `INT UNSIGNED` and set as the `PRIMARY KEY`. The derived attribute `/occupancy` is omitted as planned.
+**Explanation:** The DDL correctly reflects the logical schema by creating the primary entity type `ward`. The `ward_number` is defined as an `INT UNSIGNED` and set as the `PRIMARY KEY`. All stored attributes from the conceptual model are included: `specialty` captures the medical focus of the ward, `location` records the physical floor, and `capacity` stores the maximum bed count. The derived attribute `/occupancy` is correctly omitted as planned.
 
 ### 2.3 CREATE TABLE: patient
 
@@ -180,8 +178,12 @@ CREATE TABLE ward (
 
 ```sql
 CREATE TABLE patient (
-    patient_id INT UNSIGNED PRIMARY KEY,
-    mrn VARCHAR(50) UNIQUE NOT NULL
+    patient_id    INT UNSIGNED PRIMARY KEY,
+    mrn           VARCHAR(50)               UNIQUE NOT NULL,
+    first_name    VARCHAR(50)               NOT NULL,
+    last_name     VARCHAR(50)               NOT NULL,
+    gender        ENUM('Male','Female','Other') NOT NULL,
+    date_of_birth DATE                      NOT NULL
 );
 ```
 
@@ -191,7 +193,7 @@ CREATE TABLE patient (
 
 *CREATE TABLE patient execution.*
 
-**Explanation:** This reflects the `Patient` entity type. `patient_id` acts as the `PRIMARY KEY`, and `mrn` is enforced with a `UNIQUE` constraint. The derived `/age` attribute is correctly excluded.
+**Explanation:** This reflects the `Patient` entity type. `patient_id` acts as the `PRIMARY KEY`, and `mrn` is enforced with a `UNIQUE` constraint. The composite `name` attribute is flattened into atomic `first_name` and `last_name` columns. `gender` is stored as an `ENUM` to restrict values to the valid domain. `date_of_birth` is stored as `DATE`, enabling computation of the derived `/age` attribute at query time. The derived `/age` attribute is correctly excluded from stored columns.
 
 ### 2.4 CREATE TABLE: employee
 
@@ -199,12 +201,12 @@ CREATE TABLE patient (
 
 ```sql
 CREATE TABLE employee (
-    staff_id INT UNSIGNED PRIMARY KEY,
-    first_name VARCHAR(50) NOT NULL,
-    last_name VARCHAR(50) NOT NULL,
-    category ENUM('Medical', 'Support') NOT NULL,
-    ward_number INT UNSIGNED NOT NULL,
-    FOREIGN KEY (ward_number) REFERENCES ward(ward_number)
+    staff_id   INT UNSIGNED PRIMARY KEY,
+    first_name VARCHAR(50)            NOT NULL,
+    last_name  VARCHAR(50)            NOT NULL,
+    category   ENUM('Medical','Support') NOT NULL,
+    ward_number INT UNSIGNED          NOT NULL,
+    FOREIGN KEY (ward_number) REFERENCES ward(ward_number)
 );
 ```
 
@@ -222,12 +224,14 @@ CREATE TABLE employee (
 
 ```sql
 CREATE TABLE bed (
-    ward_number INT UNSIGNED,
-    bed_id INT UNSIGNED,
-    patient_id INT UNSIGNED NULL,
-    PRIMARY KEY (ward_number, bed_id),
-    FOREIGN KEY (ward_number) REFERENCES ward(ward_number),
-    FOREIGN KEY (patient_id) REFERENCES patient(patient_id)
+    ward_number INT UNSIGNED,
+    bed_id      INT UNSIGNED,
+    patient_id  INT UNSIGNED NULL,
+    number      INT UNSIGNED NOT NULL,
+    status      BOOLEAN      NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (ward_number, bed_id),
+    FOREIGN KEY (ward_number) REFERENCES ward(ward_number),
+    FOREIGN KEY (patient_id)  REFERENCES patient(patient_id)
 );
 ```
 
@@ -237,7 +241,7 @@ CREATE TABLE bed (
 
 *CREATE TABLE bed execution.*
 
-**Explanation:** The weak entity `Bed` is mapped using a composite primary key formed from its local `bed_id` and the parent's `ward_number`. Relationship $R_5$ ($0..1$) is implemented via the nullable `patient_id` foreign key.
+**Explanation:** The weak entity `Bed` is mapped using a composite primary key formed from its local `bed_id` and the parent's `ward_number`. Relationship $R_5$ ($0..1$) is implemented via the nullable `patient_id` foreign key. The stored attributes `number` (the visible bed label) and `status` (occupancy flag, `TRUE` = occupied) are included from the conceptual model. `status` defaults to `FALSE` (unoccupied) reflecting a newly created bed with no patient assigned.
 
 ### 2.6 CREATE TABLE: medical_equipment
 
@@ -245,9 +249,12 @@ CREATE TABLE bed (
 
 ```sql
 CREATE TABLE medical_equipment (
-    equipment_id INT UNSIGNED PRIMARY KEY,
-    ward_number INT UNSIGNED NOT NULL,
-    FOREIGN KEY (ward_number) REFERENCES ward(ward_number)
+    equipment_id INT UNSIGNED PRIMARY KEY,
+    ward_number  INT UNSIGNED NOT NULL,
+    name         VARCHAR(100) NOT NULL,
+    type         VARCHAR(100) NOT NULL,
+    udi          VARCHAR(50)  NOT NULL,
+    FOREIGN KEY (ward_number) REFERENCES ward(ward_number)
 );
 ```
 
@@ -257,7 +264,7 @@ CREATE TABLE medical_equipment (
 
 *CREATE TABLE medical_equipment execution.*
 
-**Explanation:** The DDL maps the `MedicalEquipment` entity, enforcing $R_3$ by making `ward_number` a non-null foreign key referencing the `ward` table.
+**Explanation:** The DDL maps the `MedicalEquipment` entity, enforcing $R_3$ by making `ward_number` a non-null foreign key referencing the `ward` table. All stored attributes from the conceptual model are included: `name` for the device's common name, `type` for its category, and `udi` for the Unique Device Identifier.
 
 ### 2.7 CREATE TABLE: medication_inventory
 
@@ -265,9 +272,12 @@ CREATE TABLE medical_equipment (
 
 ```sql
 CREATE TABLE medication_inventory (
-    stock_id INT UNSIGNED PRIMARY KEY,
-    ward_number INT UNSIGNED NOT NULL,
-    FOREIGN KEY (ward_number) REFERENCES ward(ward_number)
+    stock_id        INT UNSIGNED PRIMARY KEY,
+    ward_number     INT UNSIGNED NOT NULL,
+    identifier      VARCHAR(50)  NOT NULL,
+    package_insert  TEXT,
+    expiration_date DATE         NOT NULL,
+    FOREIGN KEY (ward_number) REFERENCES ward(ward_number)
 );
 ```
 
@@ -277,7 +287,7 @@ CREATE TABLE medication_inventory (
 
 *CREATE TABLE medication_inventory execution.*
 
-**Explanation:** Maps the `MedicationInventory` entity. The `ward_number` foreign key implements relationship $R_4$, ensuring all stock belongs to a specific ward.
+**Explanation:** Maps the `MedicationInventory` entity. The `ward_number` foreign key implements relationship $R_4$, ensuring all stock belongs to a specific ward. All stored attributes from the conceptual model are included: `identifier` for the standard drug code, `package_insert` as `TEXT` for the medication instructions (nullable since not all batches require stored inserts), and `expiration_date` as `DATE` for the expiry.
 
 ### 2.8 CREATE TABLE: medical_staff
 
@@ -285,9 +295,10 @@ CREATE TABLE medication_inventory (
 
 ```sql
 CREATE TABLE medical_staff (
-    staff_id INT UNSIGNED PRIMARY KEY,
-    role ENUM('Doctor', 'Nurse', 'Technician') NOT NULL,
-    FOREIGN KEY (staff_id) REFERENCES employee(staff_id)
+    staff_id       INT UNSIGNED PRIMARY KEY,
+    role           ENUM('Doctor','Nurse','Technician') NOT NULL,
+    specialization VARCHAR(100) NOT NULL,
+    FOREIGN KEY (staff_id) REFERENCES employee(staff_id)
 );
 ```
 
@@ -297,7 +308,7 @@ CREATE TABLE medical_staff (
 
 *CREATE TABLE medical_staff execution.*
 
-**Explanation:** Implements the FK-based subsumption strategy. The PK `staff_id` is also a FK referencing the `employee` superclass. The `role` CET is mapped as an `ENUM` to enforce disjoint/complete constraints.
+**Explanation:** Implements the FK-based subsumption strategy. The PK `staff_id` is also a FK referencing the `employee` superclass. The `role` CET is mapped as an `ENUM` to enforce disjoint/complete constraints. The `specialization` attribute is stored here as it is a shared attribute of `MedicalStaff` applicable across all its subclasses.
 
 ### 2.9 CREATE TABLE: support_staff
 
@@ -305,8 +316,9 @@ CREATE TABLE medical_staff (
 
 ```sql
 CREATE TABLE support_staff (
-    staff_id INT UNSIGNED PRIMARY KEY,
-    FOREIGN KEY (staff_id) REFERENCES employee(staff_id)
+    staff_id   INT UNSIGNED PRIMARY KEY,
+    department VARCHAR(100) NOT NULL,
+    FOREIGN KEY (staff_id) REFERENCES employee(staff_id)
 );
 ```
 
@@ -316,7 +328,7 @@ CREATE TABLE support_staff (
 
 *CREATE TABLE support_staff execution.*
 
-**Explanation:** Follows the same FK-based subsumption strategy as `medical_staff`, where `staff_id` acts as both the primary key and the foreign key to `employee`.
+**Explanation:** Follows the same FK-based subsumption strategy as `medical_staff`, where `staff_id` acts as both the primary key and the foreign key to `employee`. The `department` attribute is the specific stored attribute of `SupportStaff` from the conceptual model.
 
 ### 2.10 CREATE TABLE: medical_record
 
@@ -324,10 +336,14 @@ CREATE TABLE support_staff (
 
 ```sql
 CREATE TABLE medical_record (
-    patient_id INT UNSIGNED,
-    record_id INT UNSIGNED,
-    PRIMARY KEY (patient_id, record_id),
-    FOREIGN KEY (patient_id) REFERENCES patient(patient_id)
+    patient_id      INT UNSIGNED,
+    record_id       INT UNSIGNED,
+    admission_date  DATETIME     NOT NULL,
+    discharge_date  DATETIME     NULL,
+    medical_history TEXT,
+    treatments      TEXT,
+    PRIMARY KEY (patient_id, record_id),
+    FOREIGN KEY (patient_id) REFERENCES patient(patient_id)
 );
 ```
 
@@ -337,7 +353,7 @@ CREATE TABLE medical_record (
 
 *CREATE TABLE medical_record execution.*
 
-**Explanation:** Maps the weak entity `MedicalRecord`. It receives a composite primary key using its local identifier (`record_id`) and the identifying parent's key (`patient_id` as FK).
+**Explanation:** Maps the weak entity `MedicalRecord`. It receives a composite primary key using its local identifier (`record_id`) and the identifying parent's key (`patient_id` as FK). All stored attributes from the conceptual model are included: `admission_date` and `discharge_date` as `DATETIME` (discharge is nullable for currently admitted patients), `medical_history` and `treatments` as `TEXT`. The multivalued attribute `diagnosis` is not stored here — it is extracted into the separate `record_diagnosis` table (see Section 2.17).
 
 ### 2.11 CREATE TABLE: doctor
 
@@ -345,9 +361,9 @@ CREATE TABLE medical_record (
 
 ```sql
 CREATE TABLE doctor (
-    staff_id INT UNSIGNED PRIMARY KEY,
-    medical_license_number VARCHAR(100) NOT NULL UNIQUE,
-    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
+    staff_id               INT UNSIGNED PRIMARY KEY,
+    medical_license_number VARCHAR(100) NOT NULL UNIQUE,
+    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
 );
 ```
 
@@ -365,9 +381,9 @@ CREATE TABLE doctor (
 
 ```sql
 CREATE TABLE nurse (
-    staff_id INT UNSIGNED PRIMARY KEY,
-    certification_level VARCHAR(50) NOT NULL,
-    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
+    staff_id           INT UNSIGNED PRIMARY KEY,
+    certification_level VARCHAR(50) NOT NULL,
+    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
 );
 ```
 
@@ -385,9 +401,9 @@ CREATE TABLE nurse (
 
 ```sql
 CREATE TABLE medical_technician (
-    staff_id INT UNSIGNED PRIMARY KEY,
-    technical_skill_set VARCHAR(255) NOT NULL,
-    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
+    staff_id          INT UNSIGNED PRIMARY KEY,
+    technical_skill_set VARCHAR(255) NOT NULL,
+    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
 );
 ```
 
@@ -405,10 +421,10 @@ CREATE TABLE medical_technician (
 
 ```sql
 CREATE TABLE staff_shift (
-    staff_id INT UNSIGNED,
-    shift VARCHAR(50),
-    PRIMARY KEY (staff_id, shift),
-    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
+    staff_id INT UNSIGNED,
+    shift    VARCHAR(50),
+    PRIMARY KEY (staff_id, shift),
+    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
 );
 ```
 
@@ -426,12 +442,12 @@ CREATE TABLE staff_shift (
 
 ```sql
 CREATE TABLE treatment (
-    staff_id INT UNSIGNED,
-    patient_id INT UNSIGNED,
-    record_id INT UNSIGNED,
-    PRIMARY KEY (staff_id, patient_id, record_id),
-    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id),
-    FOREIGN KEY (patient_id, record_id) REFERENCES medical_record(patient_id, record_id)
+    staff_id   INT UNSIGNED,
+    patient_id INT UNSIGNED,
+    record_id  INT UNSIGNED,
+    PRIMARY KEY (staff_id, patient_id, record_id),
+    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id),
+    FOREIGN KEY (patient_id, record_id) REFERENCES medical_record(patient_id, record_id)
 );
 ```
 
@@ -449,12 +465,12 @@ CREATE TABLE treatment (
 
 ```sql
 CREATE TABLE prescription (
-    patient_id INT UNSIGNED,
-    record_id INT UNSIGNED,
-    stock_id INT UNSIGNED,
-    PRIMARY KEY (patient_id, record_id, stock_id),
-    FOREIGN KEY (patient_id, record_id) REFERENCES medical_record(patient_id, record_id),
-    FOREIGN KEY (stock_id) REFERENCES medication_inventory(stock_id)
+    patient_id INT UNSIGNED,
+    record_id  INT UNSIGNED,
+    stock_id   INT UNSIGNED,
+    PRIMARY KEY (patient_id, record_id, stock_id),
+    FOREIGN KEY (patient_id, record_id) REFERENCES medical_record(patient_id, record_id),
+    FOREIGN KEY (stock_id) REFERENCES medication_inventory(stock_id)
 );
 ```
 
@@ -466,9 +482,33 @@ CREATE TABLE prescription (
 
 **Explanation:** The $M:N$ relationship $R_7$ is resolved via a junction table. It features a composite PK constructed from the composite FK to `medical_record` and the FK to `medication_inventory`.
 
-### 2.17 Final Output: Instantiated Database Schema
+### 2.17 CREATE TABLE: record_diagnosis
 
-**Output:** Database with empty tables with their respective primary keys, foreign keys, and constraints for each ET enstantiated. This final output directly corresponds to and correctly implements the full logical model provided in Step 1 (refer back to *Figure 4: Full logical database schema mapped in the IDE*).
+**Query:**
+
+```sql
+CREATE TABLE record_diagnosis (
+    patient_id INT UNSIGNED NOT NULL,
+    record_id  INT UNSIGNED NOT NULL,
+    diagnosis  VARCHAR(255) NOT NULL,
+    PRIMARY KEY (patient_id, record_id, diagnosis),
+    FOREIGN KEY (patient_id, record_id)
+        REFERENCES medical_record(patient_id, record_id)
+        ON DELETE CASCADE ON UPDATE CASCADE
+);
+```
+
+**Screenshot:**
+
+![CREATE TABLE record_diagnosis execution result](./img/step2/step2_ddl_create_record_diagnosis.png)
+
+*CREATE TABLE record_diagnosis execution.*
+
+**Explanation:** The multivalued attribute `diagnosis` on `MedicalRecord` is extracted into this separate table, applying the same mapping rule used for `shifts` → `staff_shift`. In HW1, `diagnosis` is explicitly classified as `{Atomic, Multi-valued, Stored}`, requiring its own relation. The composite PK `(patient_id, record_id, diagnosis)` ensures that the same diagnosis string cannot appear twice for the same medical record, while still allowing a single record to have multiple diagnoses. The composite FK references `medical_record(patient_id, record_id)` with `ON DELETE CASCADE ON UPDATE CASCADE` so that all diagnosis entries are automatically removed when their parent record is deleted or updated.
+
+### 2.18 Final Output: Instantiated Database Schema
+
+**Output:** Database with empty tables with their respective primary keys, foreign keys, and constraints for each ET instantiated (16 tables total). This final output directly corresponds to and correctly implements the full logical model provided in Step 1 (refer back to *Figure 4: Full logical database schema mapped in the IDE*).
 
 
 ---
@@ -476,13 +516,13 @@ CREATE TABLE prescription (
 
 ## Step 3: Database Population
 
-**Input:** The logical database schema and the empty `medical_ward` database instantiated in Step 2, comprising all 15 tables.
+**Input:** The logical database schema and the empty `medical_ward` database instantiated in Step 2, comprising all 16 tables.
 
 Sample data was generated with the assistance of Claude Sonnet 4.6 and manually verified for domain correctness and referential integrity.
 
 ### 3.1 Data Sufficiency Plan
 
-The data across all 15 tables has been planned to satisfy the requirements for Steps 4–7:
+The data across all 16 tables has been planned to satisfy the requirements for Steps 4–7:
 
 - **Step 4 (Select):** The `doctor` and `nurse` tables have rows with a compatible single-column schema (`staff_id`), enabling Union, Intersection, and Difference queries across two genuinely different source relations ($R_1 \neq R_2$). The `ward` table has 3 rows and `medication_inventory` has 3 rows, producing 9 combinations for the Cartesian Product. The `employee` and `medical_staff` tables have enough rows with varied attribute values to demonstrate Selection, Projection, and ThetaJoin.
 - **Step 5 (Insert):** Sufficient existing rows in `ward`, `employee`, and `medical_staff` to demonstrate simple and complex INSERT operations without violating uniqueness constraints. An existing row in `patient` provides the target for a REPLACE demonstration.
@@ -493,7 +533,9 @@ The data across all 15 tables has been planned to satisfy the requirements for S
 
 **Upload order** (tables providing FK values must be populated first, following the order from Step 1.2):
 
-`ward` $\rightarrow$ `patient` $\rightarrow$ `employee` $\rightarrow$ `bed` $\rightarrow$ `medical_equipment` $\rightarrow$ `medication_inventory` $\rightarrow$ `medical_staff` $\rightarrow$ `support_staff` $\rightarrow$ `medical_record` $\rightarrow$ `doctor` $\rightarrow$ `nurse` $\rightarrow$ `medical_technician` $\rightarrow$ `staff_shift` $\rightarrow$ `treatment` $\rightarrow$ `prescription`
+`ward` $\rightarrow$ `patient` $\rightarrow$ `employee` $\rightarrow$ `bed` $\rightarrow$ `medical_equipment` $\rightarrow$ `medication_inventory` $\rightarrow$ `medical_staff` $\rightarrow$ `support_staff` $\rightarrow$ `medical_record` $\rightarrow$ `record_diagnosis` $\rightarrow$ `doctor` $\rightarrow$ `nurse` $\rightarrow$ `medical_technician` $\rightarrow$ `staff_shift` $\rightarrow$ `treatment` $\rightarrow$ `prescription`
+
+`record_diagnosis` is loaded after `medical_record` because it holds a composite FK referencing `medical_record(patient_id, record_id)`.
 
 Before loading, external file access is enabled:
 
@@ -514,9 +556,9 @@ docker cp ./database-content/. db-hw2-mysql:var/lib/mysql-files/
 **CSV file `ward.csv`:**
 
 ```csv
-1
-2
-3
+1,Cardiology,Floor 2,10
+2,Neurology,Floor 3,8
+3,Pediatrics,Floor 1,12
 ```
 
 **Query:**
@@ -540,7 +582,7 @@ LINES TERMINATED BY '\n';
 
 *Contents of the ward table.*
 
-**Explanation:** 3 ward numbers (1, 2, 3) are loaded as the root parent entity. All subsequent tables referencing `ward_number` will use values from {1, 2, 3}, guaranteeing referential integrity. Three distinct wards are sufficient to support multi-ward filtering in select queries, a non-trivial Cartesian Product, and a cascade UPDATE that propagates to child records.
+**Explanation:** 3 wards loaded with all stored attributes: ward 1 (Cardiology, Floor 2, capacity 10), ward 2 (Neurology, Floor 3, capacity 8), ward 3 (Pediatrics, Floor 1, capacity 12). All subsequent tables referencing `ward_number` will use values from {1, 2, 3}, guaranteeing referential integrity. Three distinct wards are sufficient to support multi-ward filtering in select queries, a non-trivial Cartesian Product, and a cascade UPDATE that propagates to child records.
 
 ---
 
@@ -549,10 +591,10 @@ LINES TERMINATED BY '\n';
 **CSV file `patient.csv`:**
 
 ```csv
-1,MRN-001
-2,MRN-002
-3,MRN-003
-4,MRN-004
+1,MRN-001,Oleksiy,Melnyk,Male,1985-03-12
+2,MRN-002,Natalia,Kravchenko,Female,1990-07-24
+3,MRN-003,Vasyl,Tkachenko,Male,1978-11-05
+4,MRN-004,Iryna,Moroz,Female,2001-02-18
 ```
 
 **Query:**
@@ -576,7 +618,7 @@ LINES TERMINATED BY '\n';
 
 *Contents of the patient table.*
 
-**Explanation:** 4 patients loaded with unique MRN values. FK alignment: `patient_id` values 1–4 will be referenced as FKs by `bed.patient_id` and `medical_record.patient_id`. Four patients are sufficient to cover bed occupancy, multiple medical records per patient, and cascade delete scenarios in Steps 6–7.
+**Explanation:** 4 patients loaded with full demographic data: unique MRN values, first and last names, gender, and date of birth. FK alignment: `patient_id` values 1–4 will be referenced as FKs by `bed.patient_id` and `medical_record.patient_id`. Four patients are sufficient to cover bed occupancy, multiple medical records per patient, and cascade delete scenarios in Steps 6–7.
 
 ---
 
@@ -623,11 +665,11 @@ LINES TERMINATED BY '\n';
 **CSV file `bed.csv`:**
 
 ```csv
-1,1,1
-1,2,2
-2,1,3
-2,2,\N
-3,1,\N
+1,1,1,101,1
+1,2,2,102,1
+2,1,3,201,1
+2,2,\N,202,0
+3,1,\N,301,0
 ```
 
 **Query:**
@@ -637,7 +679,7 @@ LOAD DATA INFILE '/var/lib/mysql-files/bed.csv'
 INTO TABLE bed
 FIELDS TERMINATED BY ','
 LINES TERMINATED BY '\n'
-(ward_number, bed_id, @p)
+(ward_number, bed_id, @p, number, status)
 SET patient_id = NULLIF(@p, '\\N');
 ```
 
@@ -653,7 +695,7 @@ SET patient_id = NULLIF(@p, '\\N');
 
 *Contents of the bed table.*
 
-**Explanation:** 5 beds loaded across 3 wards. Beds (1,1) and (1,2) are occupied by patients 1 and 2; bed (2,1) by patient 3. Beds (2,2) and (3,1) are unoccupied (NULL). FK alignment confirmed for all non-null values. Five rows are sufficient to represent both occupied and vacant beds across multiple wards, enabling meaningful filtering in select queries.
+**Explanation:** 5 beds loaded across 3 wards. Beds (1,1), (1,2), and (2,1) are occupied (status=1) by patients 1, 2, and 3 respectively with their visible bed numbers 101, 102, and 201. Beds (2,2) and (3,1) are unoccupied (status=0, patient_id=NULL) with numbers 202 and 301. The variable `@p` handles the NULL patient_id entries using `NULLIF`. FK alignment confirmed for all non-null `patient_id` values. Five rows are sufficient to represent both occupied and vacant beds across multiple wards.
 
 ---
 
@@ -662,9 +704,9 @@ SET patient_id = NULLIF(@p, '\\N');
 **CSV file `medical_equipment.csv`:**
 
 ```csv
-1,1
-2,1
-3,2
+1,1,Ventilator A,Respiratory,UDI-EQ-001
+2,1,ECG Monitor,Cardiac,UDI-EQ-002
+3,2,MRI Scanner,Imaging,UDI-EQ-003
 ```
 
 **Query:**
@@ -688,7 +730,7 @@ LINES TERMINATED BY '\n';
 
 *Contents of the medical_equipment table.*
 
-**Explanation:** 3 equipment items loaded: 2 in ward 1, 1 in ward 2. FK alignment confirmed (ward_number values 1 and 2 exist in `ward`). Three rows across two wards are sufficient to demonstrate ward-level filtering and to confirm the optional participation ($0..*$) of the Ward–Equipment relationship — ward 3 intentionally has no equipment.
+**Explanation:** 3 equipment items loaded with all stored attributes: 2 in ward 1 (Ventilator A, ECG Monitor) and 1 in ward 2 (MRI Scanner), each with a name, type, and UDI. FK alignment confirmed (`ward_number` values 1 and 2 exist in `ward`). Three rows across two wards are sufficient to confirm the optional participation of the Ward–Equipment relationship — ward 3 intentionally has no equipment.
 
 ---
 
@@ -697,9 +739,9 @@ LINES TERMINATED BY '\n';
 **CSV file `medication_inventory.csv`:**
 
 ```csv
-1,1
-2,2
-3,1
+1,1,NDC-12345,Take twice daily,2026-12-31
+2,2,NDC-67890,Take once daily,2027-06-30
+3,1,NDC-11223,Take three times daily,2026-09-15
 ```
 
 **Query:**
@@ -723,7 +765,7 @@ LINES TERMINATED BY '\n';
 
 *Contents of the medication_inventory table.*
 
-**Explanation:** 3 stock items loaded: stock_id 1 and 3 in ward 1, stock_id 2 in ward 2. FK alignment confirmed. Three rows are sufficient to produce a meaningful Cartesian Product with `ward` and to ensure all stock items are referenced by at least one prescription row.
+**Explanation:** 3 stock items loaded with all stored attributes: drug codes (NDC-12345, NDC-67890, NDC-11223), package insert instructions, and expiration dates. Stock_id 1 and 3 are in ward 1, stock_id 2 in ward 2. FK alignment confirmed. Three rows are sufficient to produce a meaningful Cartesian Product with `ward` and to ensure all stock items are referenced by at least one prescription row.
 
 ---
 
@@ -732,10 +774,10 @@ LINES TERMINATED BY '\n';
 **CSV file `medical_staff.csv`:**
 
 ```csv
-1,Doctor
-2,Doctor
-3,Nurse
-4,Technician
+1,Doctor,Cardiology
+2,Doctor,Neurology
+3,Nurse,Intensive Care
+4,Technician,Radiology
 ```
 
 **Query:**
@@ -759,7 +801,7 @@ LINES TERMINATED BY '\n';
 
 *Contents of the medical_staff table.*
 
-**Explanation:** 4 medical staff loaded — 2 Doctors (staff_id 1,2), 1 Nurse (staff_id 3), 1 Technician (staff_id 4). All `staff_id` values match Medical employees in `employee`. Four rows are sufficient to cover all three clinical roles, produce a duplicate role value needed for the Distinct Projection query, and populate the downstream `doctor`, `nurse`, and `medical_technician` subclass tables.
+**Explanation:** 4 medical staff loaded with role and specialization: 2 Doctors (staff_id 1 — Cardiology, staff_id 2 — Neurology), 1 Nurse (staff_id 3 — Intensive Care), 1 Technician (staff_id 4 — Radiology). All `staff_id` values match Medical employees in `employee`. Four rows are sufficient to cover all three clinical roles, produce a duplicate role value needed for the Distinct Projection query, and populate the downstream `doctor`, `nurse`, and `medical_technician` subclass tables.
 
 ---
 
@@ -768,8 +810,8 @@ LINES TERMINATED BY '\n';
 **CSV file `support_staff.csv`:**
 
 ```csv
-5
-6
+5,Administration
+6,Maintenance
 ```
 
 **Query:**
@@ -793,7 +835,7 @@ LINES TERMINATED BY '\n';
 
 *Contents of the support_staff table.*
 
-**Explanation:** 2 support staff loaded. FK alignment confirmed: staff_id 5 and 6 correspond to Support category employees in `employee`. Two rows are sufficient to complete the first-level subsumption hierarchy, ensuring every employee is classified into either `medical_staff` or `support_staff` as required by the $\{ \text{disjoint, complete} \}$ constraint.
+**Explanation:** 2 support staff loaded with department information: staff_id 5 in Administration, staff_id 6 in Maintenance. FK alignment confirmed: staff_id 5 and 6 correspond to Support category employees in `employee`. Two rows are sufficient to complete the first-level subsumption hierarchy, ensuring every employee is classified into either `medical_staff` or `support_staff`.
 
 ---
 
@@ -802,10 +844,10 @@ LINES TERMINATED BY '\n';
 **CSV file `medical_record.csv`:**
 
 ```csv
-1,1
-2,1
-3,1
-3,2
+1,1,2025-01-10 08:00:00,\N,Hypertension,ECG monitoring
+2,1,2025-01-12 09:00:00,2025-01-20 11:00:00,Migraine,Pain management
+3,1,2025-01-15 07:30:00,\N,Epilepsy,Neurological assessment
+3,2,2024-11-01 10:00:00,2024-11-10 14:00:00,Fracture,Orthopedic care
 ```
 
 **Query:**
@@ -814,7 +856,9 @@ LINES TERMINATED BY '\n';
 LOAD DATA INFILE '/var/lib/mysql-files/medical_record.csv'
 INTO TABLE medical_record
 FIELDS TERMINATED BY ','
-LINES TERMINATED BY '\n';
+LINES TERMINATED BY '\n'
+(patient_id, record_id, admission_date, @d, medical_history, treatments)
+SET discharge_date = NULLIF(@d, '\\N');
 ```
 
 **Execution result screenshot:**
@@ -829,7 +873,44 @@ LINES TERMINATED BY '\n';
 
 *Contents of the medical_record table.*
 
-**Explanation:** 4 records loaded: patients 1 and 2 each have one record; patient 3 has two records. FK alignment confirmed. Four rows are sufficient to demonstrate the 1-to-many Patient–MedicalRecord relationship and to support multi-row cascade deletes via the `medical_record` $\rightarrow$ `treatment` and `medical_record` $\rightarrow$ `prescription` FK chains.
+**Explanation:** 4 records loaded with all stored attributes. Patients 1 and 3 have a `NULL` discharge_date (still admitted); patients 2 and 3 (record 2) have been discharged. The variable `@d` handles the NULL discharge_date entries using `NULLIF`, the same technique as the nullable `patient_id` in `bed`. Patient 3 has two records, demonstrating the 1-to-many Patient–MedicalRecord relationship. The `diagnosis` values shown in `medical_history` are stored as text summaries; the formal multivalued `diagnosis` attribute is loaded separately into `record_diagnosis`. FK alignment confirmed for all `patient_id` values.
+
+---
+
+#### Table: record_diagnosis
+
+**CSV file `record_diagnosis.csv`:**
+
+```csv
+1,1,Hypertension
+2,1,Migraine
+3,1,Epilepsy
+3,1,Hypertension
+3,2,Femur Fracture
+```
+
+**Query:**
+
+```sql
+LOAD DATA INFILE '/var/lib/mysql-files/record_diagnosis.csv'
+INTO TABLE record_diagnosis
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n';
+```
+
+**Execution result screenshot:**
+
+![LOAD execution result for record_diagnosis](./img/step3/step3_load_record_diagnosis.png)
+
+*LOAD execution for record_diagnosis.*
+
+**Table content screenshot:**
+
+![record_diagnosis table contents after population](./img/step3/step3_table_record_diagnosis.png)
+
+*Contents of the record_diagnosis table.*
+
+**Explanation:** 5 diagnosis records loaded. Patient 3's record 1 has two diagnoses (Epilepsy and Hypertension), directly demonstrating the multivalued nature of the `diagnosis` attribute that motivated extracting it into a separate table — a single medical record can have multiple diagnoses stored as individual rows. All `(patient_id, record_id)` pairs match existing rows in `medical_record` — referential integrity confirmed. The composite PK `(patient_id, record_id, diagnosis)` correctly prevents the same diagnosis from being duplicated for the same record while allowing multiple different diagnoses per record.
 
 ---
 
@@ -1040,7 +1121,7 @@ LINES TERMINATED BY '\n';
 
 **Explanation:** 4 prescriptions loaded. All FK pairs validated: `(patient_id, record_id)` values match `medical_record`; `stock_id` values 1–3 exist in `medication_inventory`. Four rows are sufficient to cover all stock items and to provide dependent rows that are removed during cascade delete operations in Step 7.
 
-**Output:** Database all 15 tables of which was populated with the `LOAD DATA` queries provided above.
+**Output:** Database with all 16 tables populated with the `LOAD DATA` queries provided above.
 
 
 ---
@@ -1067,14 +1148,14 @@ LINES TERMINATED BY '\n';
 
 | staff_id | medical_license_number |
 |----------|------------------------|
-| 1        | LIC-UA-10234           |
-| 2        | LIC-UA-10235           |
+| 1        | LIC-UA-10234           |
+| 2        | LIC-UA-10235           |
 
 `nurse` ($R_2$):
 
 | staff_id | certification_level |
 |----------|---------------------|
-| 3        | RN-Level-II         |
+| 3        | RN-Level-II         |
 
 **Query:**
 
@@ -1092,7 +1173,7 @@ SELECT staff_id FROM nurse;
 
 *Union query result.*
 
-**Explanation of correctness:** The `UNION` operator returns all distinct `staff_id` values from both source relations. $R_1$ contributes $\{1, 2\}$ and $R_2$ contributes $\{3\}$, so $R_1 \cup R_2 = \{1, 2, 3\}$ and it is exaclty what we got as the result of the query, so it is correct. Also since `doctor` and `nurse` are genuinely distinct relations in the schema ($R_1 \neq R_2$), the bonus condition is sattisfied.
+**Explanation of correctness:** The `UNION` operator returns all distinct `staff_id` values from both source relations. $R_1$ contributes $\{1, 2\}$ and $R_2$ contributes $\{3\}$, so $R_1 \cup R_2 = \{1, 2, 3\}$ and it is exactly what we got as the result of the query, so it is correct. Also since `doctor` and `nurse` are genuinely distinct relations in the schema ($R_1 \neq R_2$), the bonus condition is satisfied.
 
 ---
 
@@ -1108,14 +1189,14 @@ SELECT staff_id FROM nurse;
 
 | staff_id | medical_license_number |
 |----------|------------------------|
-| 1        | LIC-UA-10234           |
-| 2        | LIC-UA-10235           |
+| 1        | LIC-UA-10234           |
+| 2        | LIC-UA-10235           |
 
 `nurse` ($R_2$):
 
 | staff_id | certification_level |
 |----------|---------------------|
-| 3        | RN-Level-II         |
+| 3        | RN-Level-II         |
 
 **Query:**
 
@@ -1133,7 +1214,7 @@ SELECT staff_id FROM nurse;
 
 *Intersection query result.*
 
-**Explanation of correctness:** The `INTERSECT` operator returns only `staff_id` values present in *both* $R_1$ and $R_2$. $R_1 = \{1, 2\}$ and $R_2 = \{3\}$ are completely disjoint, so $R_1 \cap R_2 = \varnothing$ and it is exaclty what we got as the result of the query, so it is correct. Also since `doctor` and `nurse` are genuinely distinct relations in the schema ($R_1 \neq R_2$), the bonus condition is sattisfied.
+**Explanation of correctness:** The `INTERSECT` operator returns only `staff_id` values present in *both* $R_1$ and $R_2$. $R_1 = \{1, 2\}$ and $R_2 = \{3\}$ are completely disjoint, so $R_1 \cap R_2 = \varnothing$ and it is exactly what we got as the result of the query, so it is correct. Also since `doctor` and `nurse` are genuinely distinct relations in the schema ($R_1 \neq R_2$), the bonus condition is satisfied.
 
 ---
 
@@ -1149,14 +1230,14 @@ SELECT staff_id FROM nurse;
 
 | staff_id | medical_license_number |
 |----------|------------------------|
-| 1        | LIC-UA-10234           |
-| 2        | LIC-UA-10235           |
+| 1        | LIC-UA-10234           |
+| 2        | LIC-UA-10235           |
 
 `nurse` ($R_2$):
 
 | staff_id | certification_level |
 |----------|---------------------|
-| 3        | RN-Level-II         |
+| 3        | RN-Level-II         |
 
 **Queries:**
 
@@ -1178,15 +1259,15 @@ SELECT staff_id FROM doctor;
 
 **Output — Execution result screenshots:**
 
-![Difference query R1\\R2 execution result](./img/step4/step4_difference_r1_r2_result.png)
+![Difference query R1\R2 execution result](./img/step4/step4_difference_r1_r2_result.png)
 
 *Difference query $R_1 \setminus R_2$ result.*
 
-![Difference query R2\\R1 execution result](./img/step4/step4_difference_r2_r1_result.png)
+![Difference query R2\R1 execution result](./img/step4/step4_difference_r2_r1_result.png)
 
 *Difference query $R_2 \setminus R_1$ result.*
 
-**Explanation of correctness:** The `EXCEPT` operator returns rows present in $R_1$ but absent in $R_2$. Because $R_1 = \{1, 2\}$ and $R_2 = \{3\}$ are disjoint, $R_1 \setminus R_2 = R_1 = \{1, 2\}$ — both doctors are retained. Symmetrically, $R_2 \setminus R_1 = R_2 = \{3\}$ — the single nurse is retained. The two results are different ($\{1, 2\}$ vs $\{3\}$), confirming that set difference is non-commutative ($R_1 \setminus R_2 \neq R_2 \setminus R_1$). It is exaclty what we got as the result of the two queries, so they are correct. Also since `doctor` and `nurse` are genuinely distinct relations in the schema ($R_1 \neq R_2$), the bonus condition is sattisfied.
+**Explanation of correctness:** The `EXCEPT` operator returns rows present in $R_1$ but absent in $R_2$. Because $R_1 = \{1, 2\}$ and $R_2 = \{3\}$ are disjoint, $R_1 \setminus R_2 = R_1 = \{1, 2\}$ — both doctors are retained. Symmetrically, $R_2 \setminus R_1 = R_2 = \{3\}$ — the single nurse is retained. The two results are different ($\{1, 2\}$ vs $\{3\}$), confirming that set difference is non-commutative ($R_1 \setminus R_2 \neq R_2 \setminus R_1$). It is exactly what we got as the result of the two queries, so they are correct. Also since `doctor` and `nurse` are genuinely distinct relations in the schema ($R_1 \neq R_2$), the bonus condition is satisfied.
 
 ---
 
@@ -1200,26 +1281,26 @@ SELECT staff_id FROM doctor;
 
 `ward` ($R_1$):
 
-| ward_number |
-|-------------|
-| 1           |
-| 2           |
-| 3           |
+| ward_number | specialty  | location | capacity |
+|-------------|------------|----------|----------|
+| 1           | Cardiology | Floor 2  | 10       |
+| 2           | Neurology  | Floor 3  | 8        |
+| 3           | Pediatrics | Floor 1  | 12       |
 
 `medication_inventory` ($R_2$):
 
-| stock_id | ward_number |
-|----------|-------------|
-| 1        | 1           |
-| 2        | 2           |
-| 3        | 1           |
+| stock_id | ward_number | identifier | package_insert        | expiration_date |
+|----------|-------------|------------|-----------------------|-----------------|
+| 1        | 1           | NDC-12345  | Take twice daily      | 2026-12-31      |
+| 2        | 2           | NDC-67890  | Take once daily       | 2027-06-30      |
+| 3        | 1           | NDC-11223  | Take three times daily | 2026-09-15     |
 
 **Query:**
 
 ```sql
-SELECT w.ward_number   AS ward_number,
-       mi.stock_id     AS stock_id,
-       mi.ward_number  AS stock_home_ward
+SELECT w.ward_number   AS ward_number,
+       mi.stock_id     AS stock_id,
+       mi.ward_number  AS stock_home_ward
 FROM ward AS w
 CROSS JOIN medication_inventory AS mi;
 ```
@@ -1244,14 +1325,14 @@ CROSS JOIN medication_inventory AS mi;
 
 `employee`:
 
-| staff_id | first_name | last_name  | category | ward_number |
+| staff_id | first_name | last_name  | category | ward_number |
 |----------|------------|------------|----------|-------------|
-| 1        | Anna       | Kovalenko  | Medical  | 1           |
-| 2        | Ivan       | Shevchenko | Medical  | 1           |
-| 3        | Olena      | Petrenko   | Medical  | 2           |
-| 4        | Dmytro     | Savchenko  | Medical  | 2           |
-| 5        | Mykola     | Bondarenko | Support  | 1           |
-| 6        | Iryna      | Lysenko    | Support  | 2           |
+| 1        | Anna       | Kovalenko  | Medical  | 1           |
+| 2        | Ivan       | Shevchenko | Medical  | 1           |
+| 3        | Olena      | Petrenko   | Medical  | 2           |
+| 4        | Dmytro     | Savchenko  | Medical  | 2           |
+| 5        | Mykola     | Bondarenko | Support  | 1           |
+| 6        | Iryna      | Lysenko    | Support  | 2           |
 
 **Query:**
 
@@ -1259,7 +1340,7 @@ CROSS JOIN medication_inventory AS mi;
 SELECT *
 FROM employee
 WHERE category = 'Medical'
-  AND ward_number = 1;
+  AND ward_number = 1;
 ```
 
 **Output — Execution result screenshot:**
@@ -1277,19 +1358,19 @@ WHERE category = 'Medical'
 **Natural language description:** List all clinical roles present in the medical staff — first with duplicates retained (plain projection), then with duplicates eliminated (distinct projection) — to demonstrate the practical difference between the two.
 
 **Relational Algebra:**
-- Plain projection: $\Pi_{role}(\text{medical\_staff})$
-- Distinct projection: $\Pi_{DISTINCT\_role}(\text{medical\_staff})$
+- Plain projection: $\pi_{role}(\text{medical\_staff})$
+- Distinct projection: $\Pi_{role}(\text{medical\_staff})$
 
 **Input table:**
 
 `medical_staff`:
 
-| staff_id | role       |
-|----------|------------|
-| 1        | Doctor     |
-| 2        | Doctor     |
-| 3        | Nurse      |
-| 4        | Technician |
+| staff_id | role       | specialization |
+|----------|------------|----------------|
+| 1        | Doctor     | Cardiology     |
+| 2        | Doctor     | Neurology      |
+| 3        | Nurse      | Intensive Care |
+| 4        | Technician | Radiology      |
 
 **Queries:**
 
@@ -1329,35 +1410,35 @@ FROM medical_staff;
 
 `employee` ($R_1$):
 
-| staff_id | first_name | last_name  | category | ward_number |
+| staff_id | first_name | last_name  | category | ward_number |
 |----------|------------|------------|----------|-------------|
-| 1        | Anna       | Kovalenko  | Medical  | 1           |
-| 2        | Ivan       | Shevchenko | Medical  | 1           |
-| 3        | Olena      | Petrenko   | Medical  | 2           |
-| 4        | Dmytro     | Savchenko  | Medical  | 2           |
-| 5        | Mykola     | Bondarenko | Support  | 1           |
-| 6        | Iryna      | Lysenko    | Support  | 2           |
+| 1        | Anna       | Kovalenko  | Medical  | 1           |
+| 2        | Ivan       | Shevchenko | Medical  | 1           |
+| 3        | Olena      | Petrenko   | Medical  | 2           |
+| 4        | Dmytro     | Savchenko  | Medical  | 2           |
+| 5        | Mykola     | Bondarenko | Support  | 1           |
+| 6        | Iryna      | Lysenko    | Support  | 2           |
 
 `medical_staff` ($R_2$):
 
-| staff_id | role       |
-|----------|------------|
-| 1        | Doctor     |
-| 2        | Doctor     |
-| 3        | Nurse      |
-| 4        | Technician |
+| staff_id | role       | specialization |
+|----------|------------|----------------|
+| 1        | Doctor     | Cardiology     |
+| 2        | Doctor     | Neurology      |
+| 3        | Nurse      | Intensive Care |
+| 4        | Technician | Radiology      |
 
 **Query:**
 
 ```sql
 SELECT e.staff_id,
-       e.first_name,
-       e.last_name,
-       e.ward_number,
-       ms.role
+       e.first_name,
+       e.last_name,
+       e.ward_number,
+       ms.role
 FROM employee AS e, medical_staff AS ms
 WHERE e.staff_id = ms.staff_id
-  AND e.ward_number <> 2;
+  AND e.ward_number <> 2;
 ```
 
 **Output — Execution result screenshot:**
@@ -1370,7 +1451,7 @@ WHERE e.staff_id = ms.staff_id
 
 ---
 
-**Output:** Results of the 7 relational algebra operations which were conducted and conclutions about their correctness.
+**Output:** Results of the 7 relational algebra operations which were conducted and conclusions about their correctness.
 
 
 ---
@@ -1389,21 +1470,21 @@ The three queries below demonstrate: (5.1) a simple single-table `INSERT`, (5.2)
 
 ### 5.1 Simple INSERT Query
 
-**Natural language description:** Add a new ward (ward number 4) to the hospital.
+**Natural language description:** Add a new ward (ward number 4, specialty Oncology, located on Floor 4, capacity 15) to the hospital.
 
 **Input table schema and data — `ward` before insertion:**
 
-| ward_number |
-|-------------|
-| 1           |
-| 2           |
-| 3           |
+| ward_number | specialty  | location | capacity |
+|-------------|------------|----------|----------|
+| 1           | Cardiology | Floor 2  | 10       |
+| 2           | Neurology  | Floor 3  | 8        |
+| 3           | Pediatrics | Floor 1  | 12       |
 
 **Query:**
 
 ```sql
-INSERT INTO ward (ward_number)
-VALUES (4);
+INSERT INTO ward (ward_number, specialty, location, capacity)
+VALUES (4, 'Oncology', 'Floor 4', 15);
 ```
 
 **Output — Execution result screenshot:**
@@ -1418,42 +1499,42 @@ VALUES (4);
 
 *Contents of the ward table after simple INSERT.*
 
-**Explanation of correctness:** The `INSERT INTO ward VALUES (4)` statement appends a single new row with `ward_number = 4`. The `ward_number` column is the `PRIMARY KEY` (`INT UNSIGNED`), so the engine validates uniqueness before writing. Because no row with `ward_number = 4` existed prior to this statement, the insert succeeds and the table grows from 3 to 4 rows. The new row is visible in the table content screenshot as the last entry. It is exactly what we got as the result of a query so it is correct.
+**Explanation of correctness:** The `INSERT INTO ward` statement appends a single new row with all required column values. The `ward_number` column is the `PRIMARY KEY` (`INT UNSIGNED`), so the engine validates uniqueness before writing. Because no row with `ward_number = 4` existed prior to this statement, the insert succeeds and the table grows from 3 to 4 rows. The new row is visible in the table content screenshot as the last entry. It is exactly what we got as the result of a query so it is correct.
 
 ---
 
 ### 5.2 Complex INSERT Query — Multi-Table Insert with FK Values
 
-**Natural language description:** Register a brand-new doctor, Sofiia Hryshchenko (staff_id 7), who is assigned to the newly created ward 4 and holds medical licence `LIC-UA-10236`. This requires inserting rows in correct FK dependency order into three related tables: `employee` $\rightarrow$ `medical_staff` $\rightarrow$ `doctor`.
+**Natural language description:** Register a brand-new doctor, Sofiia Hryshchenko (staff_id 7), who is assigned to the newly created ward 4 and specialises in Cardiology with medical licence `LIC-UA-10236`. This requires inserting rows in correct FK dependency order into three related tables: `employee` $\rightarrow$ `medical_staff` $\rightarrow$ `doctor`.
 
 **Input tables schema and current data:**
 
 `employee` (before insertion):
 
-| staff_id | first_name | last_name  | category | ward_number |
+| staff_id | first_name | last_name  | category | ward_number |
 |----------|------------|------------|----------|-------------|
-| 1        | Anna       | Kovalenko  | Medical  | 1           |
-| 2        | Ivan       | Shevchenko | Medical  | 1           |
-| 3        | Olena      | Petrenko   | Medical  | 2           |
-| 4        | Dmytro     | Savchenko  | Medical  | 2           |
-| 5        | Mykola     | Bondarenko | Support  | 1           |
-| 6        | Iryna      | Lysenko    | Support  | 2           |
+| 1        | Anna       | Kovalenko  | Medical  | 1           |
+| 2        | Ivan       | Shevchenko | Medical  | 1           |
+| 3        | Olena      | Petrenko   | Medical  | 2           |
+| 4        | Dmytro     | Savchenko  | Medical  | 2           |
+| 5        | Mykola     | Bondarenko | Support  | 1           |
+| 6        | Iryna      | Lysenko    | Support  | 2           |
 
 `medical_staff` (before insertion):
 
-| staff_id | role       |
-|----------|------------|
-| 1        | Doctor     |
-| 2        | Doctor     |
-| 3        | Nurse      |
-| 4        | Technician |
+| staff_id | role       | specialization |
+|----------|------------|----------------|
+| 1        | Doctor     | Cardiology     |
+| 2        | Doctor     | Neurology      |
+| 3        | Nurse      | Intensive Care |
+| 4        | Technician | Radiology      |
 
 `doctor` (before insertion):
 
 | staff_id | medical_license_number |
 |----------|------------------------|
-| 1        | LIC-UA-10234           |
-| 2        | LIC-UA-10235           |
+| 1        | LIC-UA-10234           |
+| 2        | LIC-UA-10235           |
 
 **FK dependency chain:** `ward(ward_number = 4)` must exist before inserting into `employee`; `employee(staff_id = 7)` must exist before inserting into `medical_staff`; `medical_staff(staff_id = 7)` must exist before inserting into `doctor`. Ward 4 was created in Step 5.1, so the root FK is already satisfied.
 
@@ -1463,8 +1544,8 @@ VALUES (4);
 INSERT INTO employee (staff_id, first_name, last_name, category, ward_number)
 VALUES (7, 'Sofiia', 'Hryshchenko', 'Medical', 4);
 
-INSERT INTO medical_staff (staff_id, role)
-VALUES (7, 'Doctor');
+INSERT INTO medical_staff (staff_id, role, specialization)
+VALUES (7, 'Doctor', 'Cardiology');
 
 INSERT INTO doctor (staff_id, medical_license_number)
 VALUES (7, 'LIC-UA-10236');
@@ -1472,7 +1553,7 @@ VALUES (7, 'LIC-UA-10236');
 
 **Output — Execution result screenshots:**
 
-![Complex INSER execution](./img/step5/step5_insert_complex_execution.png)
+![Complex INSERT execution](./img/step5/step5_insert_complex_execution.png)
 
 *Complex INSERT execution.*
 
@@ -1514,18 +1595,18 @@ To make the difference concrete, we first attempt to re-insert patient `patient_
 
 **Input table — `patient` current state:**
 
-| patient_id | mrn     |
-|------------|---------|
-| 1          | MRN-001 |
-| 2          | MRN-002 |
-| 3          | MRN-003 |
-| 4          | MRN-004 |
+| patient_id | mrn     | first_name | last_name  | gender | date_of_birth |
+|------------|---------|------------|------------|--------|---------------|
+| 1          | MRN-001 | Oleksiy    | Melnyk     | Male   | 1985-03-12    |
+| 2          | MRN-002 | Natalia    | Kravchenko | Female | 1990-07-24    |
+| 3          | MRN-003 | Vasyl      | Tkachenko  | Male   | 1978-11-05    |
+| 4          | MRN-004 | Iryna      | Moroz      | Female | 2001-02-18    |
 
 **Conflicting INSERT query (expected to fail):**
 
 ```sql
-INSERT INTO patient (patient_id, mrn)
-VALUES (2, 'MRN-002-UPDATED');
+INSERT INTO patient (patient_id, mrn, first_name, last_name, gender, date_of_birth)
+VALUES (2, 'MRN-002-UPDATED', 'Natalia', 'Kravchenko', 'Female', '1990-07-24');
 ```
 
 **Output — Execution result screenshot (error):**
@@ -1538,13 +1619,13 @@ VALUES (2, 'MRN-002-UPDATED');
 
 #### 5.3.3 REPLACE Query (resolves the conflict)
 
-**Natural language description:** Update the medical record number of patient 2 to a corrected value `MRN-002-CORRECTED` (simulating a data-correction scenario where the patient is already registered).
+**Natural language description:** Update the medical record number of patient 4 to a corrected value `MRN-004-CORRECTED` (simulating a data-correction scenario where the patient is already registered). Patient 4 is chosen because it has no child rows in `bed` or `medical_record`, which prevents the FK-related deletion error that `REPLACE` would otherwise trigger.
 
 **Query:**
 
 ```sql
-REPLACE INTO patient (patient_id, mrn)
-VALUES (4, 'MRN-004-CORRECTED');
+REPLACE INTO patient (patient_id, mrn, first_name, last_name, gender, date_of_birth)
+VALUES (4, 'MRN-004-CORRECTED', 'Iryna', 'Moroz', 'Female', '2001-02-18');
 ```
 
 **Output — Execution result screenshot:**
@@ -1559,7 +1640,7 @@ VALUES (4, 'MRN-004-CORRECTED');
 
 *Contents of the patient table after REPLACE.*
 
-**Explanation of correctness:** `REPLACE INTO patient VALUES (4, 'MRN-004-CORRECTED')` detects a `PRIMARY KEY` conflict on `patient_id = 4`, deletes the existing row `(4, 'MRN-004')`, and inserts the replacement row `(4, 'MRN-004-CORRECTED')`. The "2 rows affected" message confirms both the delete and insert phases executed. The table still contains 4 rows — the row count is unchanged because one row was removed and one was added — but the `mrn` value for patient 4 has been corrected. Patients 1–3 are untouched. The result of the query is the same as expected behaviour so the query is correct. This directly contrasts with the failed `INSERT` in Section 5.3.2: `INSERT` refuses to overwrite an existing row and raises a duplicate-key error, whereas `REPLACE` silently replaces it. Patient 4 was selected specifically because it has no child rows in `bed` or `medical_record`.
+**Explanation of correctness:** `REPLACE INTO patient VALUES (4, 'MRN-004-CORRECTED', ...)` detects a `PRIMARY KEY` conflict on `patient_id = 4`, deletes the existing row `(4, 'MRN-004', 'Iryna', 'Moroz', 'Female', '2001-02-18')`, and inserts the replacement row with the corrected MRN value. The "2 rows affected" message confirms both the delete and insert phases executed. The table still contains 4 rows — the row count is unchanged because one row was removed and one was added — but the `mrn` value for patient 4 has been corrected. Patients 1–3 are untouched. The result of the query is the same as expected behaviour so the query is correct. This directly contrasts with the failed `INSERT` in Section 5.3.2: `INSERT` refuses to overwrite an existing row and raises a duplicate-key error, whereas `REPLACE` silently replaces it.
 
 ---
 
@@ -1588,7 +1669,7 @@ The two queries below demonstrate: (6.1) a simple single-table `UPDATE` that mod
 
 | staff_id | certification_level |
 |----------|---------------------|
-| 3        | RN-Level-II         |
+| 3        | RN-Level-II         |
 
 **Query:**
 
@@ -1610,7 +1691,7 @@ WHERE staff_id = 3;
 
 *Contents of the nurse table after simple UPDATE.*
 
-**Explanation of correctness:** The `UPDATE` targets exactly the row where `staff_id = 3` — the only row in `nurse`. The `SET` clause replaces the `certification_level` value from `RN-Level-II` to `RN-Level-III`. The "1 row affected" message in the execution output confirms that precisely one row was modified. The result of the query match the expected result do the query is correct.
+**Explanation of correctness:** The `UPDATE` targets exactly the row where `staff_id = 3` — the only row in `nurse`. The `SET` clause replaces the `certification_level` value from `RN-Level-II` to `RN-Level-III`. The "1 row affected" message in the execution output confirms that precisely one row was modified. The result of the query matches the expected result so the query is correct.
 
 ---
 
@@ -1626,12 +1707,12 @@ To enable this behaviour, the `FOREIGN KEY` constraint on `employee.ward_number`
 
 ```sql
 ALTER TABLE employee
-    DROP FOREIGN KEY employee_ibfk_1;
+    DROP FOREIGN KEY employee_ibfk_1;
 
 ALTER TABLE employee
-    ADD CONSTRAINT fk_employee_ward
-        FOREIGN KEY (ward_number) REFERENCES ward (ward_number)
-            ON UPDATE CASCADE;
+    ADD CONSTRAINT fk_employee_ward
+        FOREIGN KEY (ward_number) REFERENCES ward (ward_number)
+            ON UPDATE CASCADE;
 ```
 
 **Output — Execution result screenshot:**
@@ -1650,24 +1731,24 @@ ALTER TABLE employee
 
 `ward`:
 
-| ward_number |
-|-------------|
-| 1           |
-| 2           |
-| 3           |
-| 4           |
+| ward_number | specialty  | location | capacity |
+|-------------|------------|----------|----------|
+| 1           | Cardiology | Floor 2  | 10       |
+| 2           | Neurology  | Floor 3  | 8        |
+| 3           | Pediatrics | Floor 1  | 12       |
+| 4           | Oncology   | Floor 4  | 15       |
 
 `employee`:
 
-| staff_id | first_name | last_name   | category | ward_number |
+| staff_id | first_name | last_name   | category | ward_number |
 |----------|------------|-------------|----------|-------------|
-| 1        | Anna       | Kovalenko   | Medical  | 1           |
-| 2        | Ivan       | Shevchenko  | Medical  | 1           |
-| 3        | Olena      | Petrenko    | Medical  | 2           |
-| 4        | Dmytro     | Savchenko   | Medical  | 2           |
-| 5        | Mykola     | Bondarenko  | Support  | 1           |
-| 6        | Iryna      | Lysenko     | Support  | 2           |
-| 7        | Sofiia     | Hryshchenko | Medical  | 4           |
+| 1        | Anna       | Kovalenko   | Medical  | 1           |
+| 2        | Ivan       | Shevchenko  | Medical  | 1           |
+| 3        | Olena      | Petrenko    | Medical  | 2           |
+| 4        | Dmytro     | Savchenko   | Medical  | 2           |
+| 5        | Mykola     | Bondarenko  | Support  | 1           |
+| 6        | Iryna      | Lysenko     | Support  | 2           |
+| 7        | Sofiia     | Hryshchenko | Medical  | 4           |
 
 Ward 4 is the target for the renumbering: it was created in Step 5.1 and is referenced only by `employee` (staff_id = 7). No rows in `bed`, `medical_equipment`, or `medication_inventory` reference `ward_number = 4`, so their default-`RESTRICT` FKs will not block the update.
 
@@ -1699,7 +1780,7 @@ WHERE ward_number = 4;
 
 **Explanation of correctness:** A single `UPDATE ward SET ward_number = 40 WHERE ward_number = 4` is issued. The MySQL engine detects that `employee.ward_number` has an `ON UPDATE CASCADE` constraint referencing `ward.ward_number`. It therefore automatically updates every `employee` row whose `ward_number` equals the old value `4` to the new value `40` — no additional `UPDATE` on `employee` is needed. The screenshots confirm:
 
-- In `ward`, the row `(4)` has been replaced by `(40)` — the PK has changed. All other ward rows (1, 2, 3) are untouched.
+- In `ward`, the row `(4, 'Oncology', 'Floor 4', 15)` has been replaced by `(40, 'Oncology', 'Floor 4', 15)` — the PK has changed. All other ward rows (1, 2, 3) are untouched.
 
 - In `employee`, staff_id = 7 (Sofiia Hryshchenko) now shows `ward_number = 40`. This change was applied automatically by the `ON UPDATE CASCADE` mechanism, not by an explicit `UPDATE employee` statement. All other employee rows (staff_id 1–6) retain their original `ward_number` values, confirming that the cascade was selective and affected only the row that matched the old FK value.
 
@@ -1727,13 +1808,13 @@ The two queries below demonstrate: (7.1) a simple single-table `DELETE` that rem
 
 **Input table — `staff_shift` before DELETE:**
 
-| staff_id | shift   |
+| staff_id | shift   |
 |----------|---------|
-| 1        | Morning |
-| 2        | Night   |
-| 3        | Morning |
-| 3        | Evening |
-| 4        | Night   |
+| 1        | Morning |
+| 2        | Night   |
+| 3        | Morning |
+| 3        | Evening |
+| 4        | Night   |
 
 The target row is `(staff_id = 3, shift = 'Evening')`. `staff_shift` is a leaf table — no other table has a FK referencing it and the delete is straightforward.
 
@@ -1742,7 +1823,7 @@ The target row is `(staff_id = 3, shift = 'Evening')`. `staff_shift` is a leaf t
 ```sql
 DELETE FROM staff_shift
 WHERE staff_id = 3
-  AND shift = 'Evening';
+  AND shift = 'Evening';
 ```
 
 **Output — Execution result screenshot:**
@@ -1771,20 +1852,20 @@ The FK dependency chain is: `doctor.staff_id` $\rightarrow$ `medical_staff.staff
 
 ```sql
 ALTER TABLE medical_staff
-    DROP FOREIGN KEY medical_staff_ibfk_1;
+    DROP FOREIGN KEY medical_staff_ibfk_1;
 
 ALTER TABLE medical_staff
-    ADD CONSTRAINT fk_medical_staff_employee
-        FOREIGN KEY (staff_id) REFERENCES employee (staff_id)
-            ON DELETE CASCADE;
+    ADD CONSTRAINT fk_medical_staff_employee
+        FOREIGN KEY (staff_id) REFERENCES employee (staff_id)
+            ON DELETE CASCADE;
 
 ALTER TABLE doctor
-    DROP FOREIGN KEY doctor_ibfk_1;
+    DROP FOREIGN KEY doctor_ibfk_1;
 
 ALTER TABLE doctor
-    ADD CONSTRAINT fk_doctor_medical_staff
-        FOREIGN KEY (staff_id) REFERENCES medical_staff (staff_id)
-            ON DELETE CASCADE;
+    ADD CONSTRAINT fk_doctor_medical_staff
+        FOREIGN KEY (staff_id) REFERENCES medical_staff (staff_id)
+            ON DELETE CASCADE;
 ```
 
 **Output — Execution result screenshot:**
@@ -1805,33 +1886,33 @@ ALTER TABLE doctor
 
 `employee`:
 
-| staff_id | first_name | last_name   | category | ward_number |
+| staff_id | first_name | last_name   | category | ward_number |
 |----------|------------|-------------|----------|-------------|
-| 1        | Anna       | Kovalenko   | Medical  | 1           |
-| 2        | Ivan       | Shevchenko  | Medical  | 1           |
-| 3        | Olena      | Petrenko    | Medical  | 2           |
-| 4        | Dmytro     | Savchenko   | Medical  | 2           |
-| 5        | Mykola     | Bondarenko  | Support  | 1           |
-| 6        | Iryna      | Lysenko     | Support  | 2           |
-| 7        | Sofiia     | Hryshchenko | Medical  | 40          |
+| 1        | Anna       | Kovalenko   | Medical  | 1           |
+| 2        | Ivan       | Shevchenko  | Medical  | 1           |
+| 3        | Olena      | Petrenko    | Medical  | 2           |
+| 4        | Dmytro     | Savchenko   | Medical  | 2           |
+| 5        | Mykola     | Bondarenko  | Support  | 1           |
+| 6        | Iryna      | Lysenko     | Support  | 2           |
+| 7        | Sofiia     | Hryshchenko | Medical  | 40          |
 
 `medical_staff`:
 
-| staff_id | role       |
-|----------|------------|
-| 1        | Doctor     |
-| 2        | Doctor     |
-| 3        | Nurse      |
-| 4        | Technician |
-| 7        | Doctor     |
+| staff_id | role       | specialization |
+|----------|------------|----------------|
+| 1        | Doctor     | Cardiology     |
+| 2        | Doctor     | Neurology      |
+| 3        | Nurse      | Intensive Care |
+| 4        | Technician | Radiology      |
+| 7        | Doctor     | Cardiology     |
 
 `doctor`:
 
 | staff_id | medical_license_number |
 |----------|------------------------|
-| 1        | LIC-UA-10234           |
-| 2        | LIC-UA-10235           |
-| 7        | LIC-UA-10236           |
+| 1        | LIC-UA-10234           |
+| 2        | LIC-UA-10235           |
+| 7        | LIC-UA-10236           |
 
 Staff member 7 is the doctor registered in Step 5.2. She has no rows in `staff_shift` or `treatment`, so the cascade will only touch the three tables in her direct FK chain.
 
@@ -1870,7 +1951,7 @@ WHERE staff_id = 7;
 
 - The row `(7, 'Sofiia', 'Hryshchenko', 'Medical', 40)` is deleted from `employee`. This triggers the `ON DELETE CASCADE` on `medical_staff.fk_medical_staff_employee`.
 
-- The matching row `(7, 'Doctor')` is automatically deleted from `medical_staff`. This in turn triggers the `ON DELETE CASCADE` on `doctor.fk_doctor_medical_staff`.
+- The matching row `(7, 'Doctor', 'Cardiology')` is automatically deleted from `medical_staff`. This in turn triggers the `ON DELETE CASCADE` on `doctor.fk_doctor_medical_staff`.
 
 - The matching row `(7, 'LIC-UA-10236')` is automatically deleted from `doctor`. No further FK chains exist beyond this level.
 
