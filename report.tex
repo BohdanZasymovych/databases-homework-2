@@ -1,0 +1,2430 @@
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{geometry}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{tabularx}
+\usepackage{xltabular}
+\usepackage{float}
+\usepackage{parskip}
+
+\geometry{margin=1.2cm}
+
+\setkeys{Gin}{width=\textwidth}
+
+% SQL / code listing style
+\lstdefinestyle{sqlstyle}{
+    language=SQL,
+    basicstyle=\ttfamily\small,
+    keywordstyle=\bfseries\color{blue!70!black},
+    stringstyle=\color{red!60!black},
+    commentstyle=\itshape\color{gray},
+    showstringspaces=false,
+    breaklines=true,
+    frame=single,
+    backgroundcolor=\color{gray!8},
+    numbers=none,
+    tabsize=4,
+    % float=H,
+}
+
+\lstdefinestyle{bashstyle}{
+    language=bash,
+    basicstyle=\ttfamily\small,
+    keywordstyle=\bfseries,
+    showstringspaces=false,
+    breaklines=true,
+    frame=single,
+    backgroundcolor=\color{gray!8},
+    % float=H,
+}
+
+\lstdefinestyle{csvstyle}{
+    basicstyle=\ttfamily\small,
+    showstringspaces=false,
+    breaklines=true,
+    frame=single,
+    backgroundcolor=\color{gray!8},
+    % float=H,
+}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    urlcolor=blue,
+}
+
+\title{\textbf{Homework 2: SQL Queries --- Medical Ward}}
+\author{[Full Name]}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\noindent\textbf{Student:} [Full Name]\\
+\textbf{Domain Variant:} Medical Ward
+
+\tableofcontents
+\newpage
+
+%----------------------------------------------------------------------
+\section{Step 0: Software Installation}
+%----------------------------------------------------------------------
+
+For this homework, I use IntelliJ DataGrip as the IDE and run MySQL 8.4 LTS server inside a Docker container. Both tools are installed and configured --- DataGrip is connected to the MySQL instance running in Docker.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{./img/step0/step0_datagrip_connected.png}
+    \caption{DataGrip connected to MySQL server running in Docker}
+    \label{fig:step0_datagrip_connected}
+\end{figure}
+
+
+%----------------------------------------------------------------------
+\section{Step 1: Mapping the Conceptual Model to Relational Schema}
+%----------------------------------------------------------------------
+
+\subsection{Input: Conceptual Model}
+
+\textbf{Input:} The conceptual model developed in the homework 1.
+
+The first diagram illustrates the primary entity-relationship structure, including the weak entities (\texttt{Bed}, \texttt{MedicalRecord}), the ternary relationship $R_6$ (Clinical Treatment), and the many-to-many relationship $R_7$ (MedicalRecord--MedicationInventory). The second diagram details the subsumption hierarchies (\texttt{Employee} $\rightarrow$ \texttt{MedicalStaff}/\texttt{SupportStaff} $\rightarrow$ \texttt{Doctor}/\texttt{Nurse}/\texttt{MedicalTechnician}).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{./img/step1/step1_conceptual_model_main.png}
+    \caption{Main conceptual model showing primary entity-relationship structure.}
+    \label{fig:step1_conceptual_model_main}
+\end{figure}
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{./img/step1/step1_conceptual_model_hierarchy.png}
+    \caption{Subsumption hierarchies for the Employee entity type.}
+    \label{fig:step1_conceptual_model_hierarchy}
+\end{figure}
+
+
+%----------------------------------------------------------------------
+\subsection{Mapping Plan}
+
+The following rules govern the mapping of every element of the conceptual model to the relational schema:
+
+\begin{itemize}
+    \item The database \texttt{medical\_ward} is created as a container for the logical data schema.
+    \item Every \textbf{Entity Type} is mapped to a \textbf{Relation (Table)}.
+    \item Every \textbf{attribute} of an ET is mapped to a \textbf{column} of the corresponding table with an appropriate MySQL datatype.
+    \item \textbf{Derived attributes} (\texttt{/occupancy}, \texttt{/age}) are not stored --- they are omitted from the schema and computed at query time.
+    \item \textbf{Composite attributes} (\texttt{name}) are flattened: each atomic part (\texttt{first\_name}, \texttt{last\_name}) becomes a separate column.
+    \item The \textbf{multivalued attribute} \texttt{shifts} on \texttt{MedicalStaff} is extracted into a separate table \texttt{staff\_shift}.
+    \item The \textbf{multivalued attribute} \texttt{diagnosis} on \texttt{MedicalRecord} is extracted into a separate table \texttt{record\_diagnosis}, following the same rule applied to \texttt{shifts}.
+    \item \textbf{Candidate Keys} selected as PKs in HW1 are mapped to \texttt{PRIMARY KEY} constraints.
+    \item \textbf{Weak entities} (\texttt{Bed}, \texttt{MedicalRecord}) receive composite PKs formed from their local identifier plus the migrated FK from the identifying parent.
+    \item \textbf{Foreign keys} (from binary relationships and WET identification) are mapped using \texttt{FOREIGN KEY ... REFERENCES} constraints.
+    \item \textbf{Cascade rules} are declared in the original DDL: \texttt{ON DELETE CASCADE} is applied to all identifying FKs of weak entities and to all FK-based subsumption hierarchy links, reflecting the existence-dependency encoded in the conceptual model. \texttt{ON UPDATE CASCADE} is applied where PK values of parent tables may be renumbered. \texttt{ON DELETE SET NULL} is applied to optional FKs where the child row should be retained with a null reference when the parent is removed.
+    \item \textbf{Subsumption hierarchies} are mapped using the FK-based (table-per-type) strategy: each subclass has its own table whose PK is also a FK referencing the superclass table.
+    \item \textbf{Classification Entity Types (CETs)} (\texttt{category}, \texttt{role}) are mapped as \texttt{ENUM} columns in the superclass table to enforce the $\{\text{disjoint, complete}\}$ constraints.
+    \item \textbf{M:N relationships} ($R_7$: MedicalRecord--MedicationInventory) and the \textbf{ternary relationship} ($R_6$: Clinical Treatment) are mapped to separate junction tables.
+\end{itemize}
+
+\textbf{Table creation order} (parent tables must exist before child tables that reference them via FK):
+
+\begin{enumerate}
+    \item \texttt{ward} --- no FKs (Primary Entity Type)
+    \item \texttt{patient} --- no FKs
+    \item \texttt{employee} --- FK $\rightarrow$ \texttt{ward}
+    \item \texttt{bed} --- FK $\rightarrow$ \texttt{ward}; nullable FK $\rightarrow$ \texttt{patient} ($R_5$, $0..1$)
+    \item \texttt{medical\_equipment} --- FK $\rightarrow$ \texttt{ward}
+    \item \texttt{medication\_inventory} --- FK $\rightarrow$ \texttt{ward}
+    \item \texttt{medical\_staff} --- FK $\rightarrow$ \texttt{employee} (subsumption)
+    \item \texttt{support\_staff} --- FK $\rightarrow$ \texttt{employee} (subsumption)
+    \item \texttt{medical\_record} --- FK $\rightarrow$ \texttt{patient} (weak entity)
+    \item \texttt{record\_diagnosis} --- FK $\rightarrow$ \texttt{medical\_record} (multivalued attribute)
+    \item \texttt{doctor} --- FK $\rightarrow$ \texttt{medical\_staff} (subsumption)
+    \item \texttt{nurse} --- FK $\rightarrow$ \texttt{medical\_staff} (subsumption)
+    \item \texttt{medical\_technician} --- FK $\rightarrow$ \texttt{medical\_staff} (subsumption)
+    \item \texttt{staff\_shift} --- FK $\rightarrow$ \texttt{medical\_staff} (multivalued attribute)
+    \item \texttt{treatment} --- FK $\rightarrow$ \texttt{medical\_staff}; FK $\rightarrow$ \texttt{medical\_record} (ternary $R_6$)
+    \item \texttt{prescription} --- FK $\rightarrow$ \texttt{medical\_record}; FK $\rightarrow$ \texttt{medication\_inventory} ($M:N$ $R_7$)
+\end{enumerate}
+
+%----------------------------------------------------------------------
+\subsection{Detailed Mapping: \texttt{Employee} ET $\rightarrow$ \texttt{employee} Table}
+
+The \texttt{Employee} entity type is selected for the detailed mapping because it is the root of the two-level subsumption hierarchy and demonstrates all key mapping principles at once: PK mapping, FK migration from a relationship ($R_1$: Ward employs Employee), and the CET attribute encoding the disjoint/complete constraint.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{|p{3.5cm}|p{3cm}|p{2.5cm}|p{2.5cm}|p{4cm}|}
+\hline
+\textbf{CM Element} & \textbf{Relational Element} & \textbf{MySQL Datatype} & \textbf{Constraint} & \textbf{Mapping Rationale} \\
+\hline
+ET \texttt{Employee} & Table \texttt{employee} & --- & --- & Every ET maps to one relation \\
+\hline
+\texttt{staffID} (PK, candidate key) & \texttt{staff\_id} & \texttt{INT UNSIGNED} & \texttt{PRIMARY KEY} & Unique identifier, non-null, maps directly to PK \\
+\hline
+\texttt{firstName} (atomic part of composite \texttt{name}) & \texttt{first\_name} & \texttt{VARCHAR(50)} & \texttt{NOT NULL} & Composite name flattened into two atomic columns \\
+\hline
+\texttt{lastName} (atomic part of composite \texttt{name}) & \texttt{last\_name} & \texttt{VARCHAR(50)} & \texttt{NOT NULL} & Composite name flattened into two atomic columns \\
+\hline
+\texttt{category} (CET: ``Medical'' / ``Support'') & \texttt{category} & \texttt{ENUM('Medical',} \texttt{'Support')} & \texttt{NOT NULL} & CET maps to ENUM to enforce the $\{\text{disjoint, complete}\}$ constraint; restricts column to exactly the two valid classification values \\
+\hline
+FK from $R_1$ (Ward $1..1$ --- $1..*$ Employee) & \texttt{ward\_number} & \texttt{INT UNSIGNED} & \texttt{NOT NULL}, \texttt{FK} $\rightarrow$ \texttt{ward(ward\_number)} \texttt{ON UPDATE CASCADE} & Many-to-one side of $R_1$ migrates the Ward PK into Employee; NOT NULL enforces total participation; ON UPDATE CASCADE ensures that if a ward is renumbered the FK value propagates automatically \\
+\hline
+\end{tabular}
+\caption{Detailed mapping for the \texttt{employee} table.}
+\end{table}
+
+\textbf{Explanation:} The \texttt{Employee} ET maps to a single \texttt{employee} table. The \texttt{staffID} candidate key becomes the PK (\texttt{staff\_id}). The composite \texttt{name} attribute is decomposed into atomic \texttt{first\_name} and \texttt{last\_name} columns to satisfy 1NF. The CET \texttt{category} is stored as an ENUM column rather than a free-text string, which enforces the $\{\text{disjoint, complete}\}$ constraint from HW1: only the two valid category values are accepted by the database engine, and the \texttt{NOT NULL} constraint ensures every employee is classified. The FK \texttt{ward\_number} implements relationship $R_1$ by migrating the Ward PK into this table; the \texttt{NOT NULL} constraint reflects the total participation of \texttt{Employee} on the Ward side (every staff member must be assigned to exactly one ward). \texttt{ON UPDATE CASCADE} is declared so that any renumbering of a ward PK automatically propagates to all matching employee rows. The subclasses \texttt{MedicalStaff} and \texttt{SupportStaff} are mapped to separate tables (see Section 1.4) whose PKs are also FKs back to \texttt{employee}, implementing the FK-based subsumption strategy.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step1/step1_schema_fragment_employee.png}
+    \caption{Schema fragment for employee table in IDE.}
+    \label{fig:step1_schema_fragment_employee}
+\end{figure}
+
+
+%----------------------------------------------------------------------
+\subsection{Remaining Entity Types (Mapped Similarly)}
+
+The mappings for all remaining entity types follow the same rules demonstrated in Section 1.3. The results are summarised below.
+
+{
+\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{2.6cm}|>{\raggedright\arraybackslash}p{3.2cm}|>{\raggedright\arraybackslash}p{2.2cm}|>{\raggedright\arraybackslash}p{3.0cm}|>{\raggedright\arraybackslash}p{4.2cm}|}
+\caption{Mapping of remaining entity types to relational tables.} \label{tab:mapping_remaining} \\
+\hline
+\textbf{Entity Type} & \textbf{Table} & \textbf{PK} & \textbf{FKs} & \textbf{Mapping Notes} \\
+\hline
+\endfirsthead
+
+% Defines the header for the second and subsequent pages
+\multicolumn{5}{c}{{\tablename\ \thetable{} -- continued from previous page}} \\
+\hline
+\textbf{Entity Type} & \textbf{Table} & \textbf{PK} & \textbf{FKs} & \textbf{Mapping Notes} \\
+\hline
+\endhead
+
+% Defines the footer at the bottom of every page EXCEPT the last one
+\hline 
+\multicolumn{5}{r}{{Continued on next page}} \\
+\endfoot
+
+% Defines the footer for the very last page of the table
+\hline
+\endlastfoot
+
+% --- TABLE DATA ---
+\texttt{Ward} & \texttt{ward} & \texttt{ward\allowbreak\_number INT} & --- & PET; columns: \texttt{specialty VARCHAR(100)}, \texttt{location VARCHAR(100)}, \texttt{capacity INT UNSIGNED}; derived \texttt{/occupancy} not stored \\
+\hline
+\texttt{Patient} & \texttt{patient} & \texttt{patient\allowbreak\_id INT} & --- & \texttt{mrn} added as UNIQUE; columns: \texttt{first\allowbreak\_name VARCHAR(50)}, \texttt{last\allowbreak\_name VARCHAR(50)}, \texttt{gender ENUM}, \texttt{date\allowbreak\_of\allowbreak\_birth DATE}; derived \texttt{/age} not stored \\
+\hline
+\texttt{MedicalStaff} & \texttt{medical\allowbreak\_staff} & \texttt{staff\allowbreak\_id INT} & \texttt{staff\allowbreak\_id} $\rightarrow$ \texttt{employee} ON DELETE CASCADE & Subclass of Employee; \texttt{role} ENUM encodes second CET; \texttt{specialization VARCHAR(100)} stored here \\
+\hline
+\texttt{SupportStaff} & \texttt{support\allowbreak\_staff} & \texttt{staff\allowbreak\_id INT} & \texttt{staff\allowbreak\_id} $\rightarrow$ \texttt{employee} ON DELETE CASCADE & Subclass of Employee; \texttt{department VARCHAR(100)} stored here \\
+\hline
+\texttt{Doctor} & \texttt{doctor} & \texttt{staff\allowbreak\_id INT} & \texttt{staff\allowbreak\_id} $\rightarrow$ \texttt{medical\allowbreak\_staff} ON DELETE CASCADE & Subclass of MedicalStaff; \texttt{medical\allowbreak\_license\allowbreak\_number} stored here \\
+\hline
+\texttt{Nurse} & \texttt{nurse} & \texttt{staff\allowbreak\_id INT} & \texttt{staff\allowbreak\_id} $\rightarrow$ \texttt{medical\allowbreak\_staff} ON DELETE CASCADE & Subclass of MedicalStaff; \texttt{certification\allowbreak\_level} stored here \\
+\hline
+\texttt{MedicalTechnician} & \texttt{medical\allowbreak\_technician} & \texttt{staff\allowbreak\_id INT} & \texttt{staff\allowbreak\_id} $\rightarrow$ \texttt{medical\allowbreak\_staff} ON DELETE CASCADE & Subclass of MedicalStaff; \texttt{technical\allowbreak\_skill\allowbreak\_set} stored here \\
+\hline
+\texttt{Bed} (weak) & \texttt{bed} & \texttt{(ward\allowbreak\_number,} \texttt{bed\allowbreak\_id)} & \texttt{ward\allowbreak\_number} $\rightarrow$ \texttt{ward} ON DELETE CASCADE; \texttt{patient\allowbreak\_id} $\rightarrow$ \texttt{patient} ON DELETE SET NULL (nullable) & Composite PK; identifying FK has CASCADE (weak entity); optional FK uses SET NULL so bed becomes vacant if patient deleted \\
+\hline
+\texttt{MedicalEquipment} & \texttt{medical\allowbreak\_equipment} & \texttt{equipment\allowbreak\_id INT} & \texttt{ward\allowbreak\_number} $\rightarrow$ \texttt{ward} & FK implements $R_3$; columns: \texttt{name VARCHAR(100)}, \texttt{type VARCHAR(100)}, \texttt{udi VARCHAR(50)} \\
+\hline
+\texttt{MedicationInventory} & \texttt{medication\allowbreak\_inventory} & \texttt{stock\allowbreak\_id INT} & \texttt{ward\allowbreak\_number} $\rightarrow$ \texttt{ward} & FK implements $R_4$; columns: \texttt{identifier VARCHAR(50)}, \texttt{package\allowbreak\_insert TEXT}, \texttt{expiration\allowbreak\_date DATE} \\
+\hline
+\texttt{MedicalRecord} (weak) & \texttt{medical\allowbreak\_record} & \texttt{(patient\allowbreak\_id,} \texttt{record\allowbreak\_id)} & \texttt{patient\allowbreak\_id} $\rightarrow$ \texttt{patient} ON DELETE CASCADE & Composite PK; identifying FK has CASCADE (weak entity); columns: \texttt{admission\allowbreak\_date DATETIME}, \texttt{discharge\allowbreak\_date DATETIME} (nullable), \texttt{medical\allowbreak\_history TEXT}, \texttt{treatments TEXT}; note: \texttt{treatments TEXT} is a free-text narrative attribute from the HW1 conceptual model storing a human-readable summary of care received --- it is distinct from the structured \texttt{treatment} junction table which implements the ternary R6 relationship \\
+\hline
+\texttt{diagnosis} (multivalued attr on MedicalRecord) & \texttt{record\allowbreak\_diagnosis} & \texttt{(patient\allowbreak\_id,} \texttt{record\allowbreak\_id,} \texttt{diagnosis)} & \texttt{(patient\allowbreak\_id, record\allowbreak\_id)} $\rightarrow$ \texttt{medical\allowbreak\_record} ON DELETE CASCADE ON UPDATE CASCADE & Multivalued attribute extracted to separate table, same rule as \texttt{shifts} $\rightarrow$ \texttt{staff\allowbreak\_shift} \\
+\hline
+\texttt{shifts} (multivalued attr on MedicalStaff) & \texttt{staff\allowbreak\_shift} & \texttt{(staff\allowbreak\_id, shift)} & \texttt{staff\allowbreak\_id} $\rightarrow$ \texttt{medical\allowbreak\_staff} ON DELETE CASCADE & Multivalued attribute extracted to separate table \\
+\hline
+$R_6$ Clinical Treatment (ternary) & \texttt{treatment} & \texttt{(staff\allowbreak\_id,} \texttt{patient\allowbreak\_id,} \texttt{record\allowbreak\_id)} & \texttt{staff\allowbreak\_id} $\rightarrow$ \texttt{medical\allowbreak\_staff} ON DELETE CASCADE; \texttt{(patient\allowbreak\_id, record\allowbreak\_id)} $\rightarrow$ \texttt{medical\allowbreak\_record} ON DELETE CASCADE & Ternary $M:N:1 \rightarrow$ junction table \\
+\hline
+$R_7$ MedicalRecord--MedicationInventory ($M:N$) & \texttt{prescription} & \texttt{(patient\allowbreak\_id,} \texttt{record\allowbreak\_id,} \texttt{stock\allowbreak\_id)} & \texttt{(patient\allowbreak\_id, record\allowbreak\_id)} $\rightarrow$ \texttt{medical\allowbreak\_record} ON DELETE CASCADE; \texttt{stock\allowbreak\_id} $\rightarrow$ \texttt{medication\allowbreak\_inventory} & $M:N$ relationship $\rightarrow$ junction table \\
+\hline
+\end{longtable}
+}
+
+\textbf{Output:} Full logical model of the database
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{./img/step1/step1_schema_full.png}
+    \caption{Full logical database schema mapped in the IDE.}
+    \label{fig:step1_schema_full}
+\end{figure}
+
+
+%----------------------------------------------------------------------
+\section{Step 2: DDL Queries}
+%----------------------------------------------------------------------
+
+\textbf{Input:} The logical database schema and mapping rules developed in Step 1, specifically the full planned relational structure shown in Figure 4.
+
+\subsection{CREATE DATABASE}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE DATABASE medical_ward;
+USE medical_ward;
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_database.png}
+    \caption{CREATE DATABASE execution.}
+    \label{fig:step2_ddl_create_database}
+\end{figure}
+
+
+\textbf{Explanation:} This query initializes the database for the variant. The execution result confirms the container for the logical data schema is created successfully.
+
+\subsection{CREATE TABLE: ward}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE ward (
+    ward_number INT UNSIGNED PRIMARY KEY,
+    specialty   VARCHAR(100) NOT NULL,
+    location    VARCHAR(100) NOT NULL,
+    capacity    INT UNSIGNED NOT NULL
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_ward.png}
+    \caption{CREATE TABLE ward execution.}
+    \label{fig:step2_ddl_create_ward}
+\end{figure}
+
+
+\textbf{Explanation:} The DDL correctly reflects the logical schema by creating the primary entity type \texttt{ward}. The \texttt{ward\_number} is defined as an \texttt{INT UNSIGNED} and set as the \texttt{PRIMARY KEY}. All stored attributes from the conceptual model are included: \texttt{specialty} captures the medical focus of the ward, \texttt{location} records the physical floor, and \texttt{capacity} stores the maximum bed count. The derived attribute \texttt{/occupancy} is correctly omitted as planned.
+
+\subsection{CREATE TABLE: patient}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE patient (
+    patient_id    INT UNSIGNED PRIMARY KEY,
+    mrn           VARCHAR(50)                  UNIQUE NOT NULL,
+    first_name    VARCHAR(50)                  NOT NULL,
+    last_name     VARCHAR(50)                  NOT NULL,
+    gender        ENUM('Male','Female','Other') NOT NULL,
+    date_of_birth DATE                         NOT NULL
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_patient.png}
+    \caption{CREATE TABLE patient execution.}
+    \label{fig:step2_ddl_create_patient}
+\end{figure}
+
+
+\textbf{Explanation:} This reflects the \texttt{Patient} entity type. \texttt{patient\_id} acts as the \texttt{PRIMARY KEY}, and \texttt{mrn} is enforced with a \texttt{UNIQUE} constraint. The composite \texttt{name} attribute is flattened into atomic \texttt{first\_name} and \texttt{last\_name} columns. \texttt{gender} is stored as an \texttt{ENUM} to restrict values to the valid domain. \texttt{date\_of\_birth} is stored as \texttt{DATE}, enabling computation of the derived \texttt{/age} attribute at query time. The derived \texttt{/age} attribute is correctly excluded from stored columns.
+
+\subsection{CREATE TABLE: employee}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE employee (
+    staff_id    INT UNSIGNED             PRIMARY KEY,
+    first_name  VARCHAR(50)              NOT NULL,
+    last_name   VARCHAR(50)              NOT NULL,
+    category    ENUM('Medical','Support') NOT NULL,
+    ward_number INT UNSIGNED             NOT NULL,
+    FOREIGN KEY (ward_number) REFERENCES ward(ward_number)
+        ON UPDATE CASCADE
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_employee.png}
+    \caption{CREATE TABLE employee execution.}
+    \label{fig:step2_ddl_create_employee}
+\end{figure}
+
+
+\textbf{Explanation:} As detailed in Step 1.3, this maps the \texttt{Employee} superclass. The composite \texttt{name} is flattened into atomic columns, the CET is enforced via the \texttt{ENUM} datatype, and total participation in $R_1$ is enforced via the \texttt{NOT NULL} constraint on the \texttt{ward\_number} foreign key. \texttt{ON UPDATE CASCADE} is declared so that renumbering a ward PK automatically propagates to all matching employee rows, keeping referential integrity without extra \texttt{UPDATE} statements on \texttt{employee}. No \texttt{ON DELETE} rule is declared on \texttt{ward\_number}; MySQL's default \texttt{ON DELETE RESTRICT} applies intentionally --- a ward cannot be deleted while employees are assigned to it, which preserves referential integrity at the operational level.
+
+\subsection{CREATE TABLE: bed}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE bed (
+    ward_number INT UNSIGNED,
+    bed_id      INT UNSIGNED,
+    patient_id  INT UNSIGNED NULL,
+    number      INT UNSIGNED NOT NULL,
+    status      BOOLEAN      NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (ward_number, bed_id),
+    FOREIGN KEY (ward_number) REFERENCES ward(ward_number)
+        ON DELETE CASCADE,
+    FOREIGN KEY (patient_id) REFERENCES patient(patient_id)
+        ON DELETE SET NULL
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_bed.png}
+    \caption{CREATE TABLE bed execution.}
+    \label{fig:step2_ddl_create_bed}
+\end{figure}
+
+
+\textbf{Explanation:} The weak entity \texttt{Bed} is mapped using a composite primary key formed from its local \texttt{bed\_id} and the parent's \texttt{ward\_number}. The stored attributes \texttt{number} (the visible bed label) and \texttt{status} (occupancy flag, \texttt{TRUE} = occupied) are included from the conceptual model. \texttt{status} defaults to \texttt{FALSE} reflecting a newly created unoccupied bed. \texttt{ON DELETE CASCADE} on the identifying FK \texttt{ward\_number} reflects the existence-dependency of \texttt{Bed} on \texttt{Ward} from the conceptual model: if a ward is removed, all its beds are removed too. The optional FK \texttt{patient\_id} uses \texttt{ON DELETE SET NULL} so that if a patient record is deleted the bed simply becomes vacant rather than being deleted --- this correctly models the $0..1$ optional participation of \texttt{Patient} in $R_5$.
+
+\subsection{CREATE TABLE: medical\_equipment}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE medical_equipment (
+    equipment_id INT UNSIGNED PRIMARY KEY,
+    ward_number  INT UNSIGNED NOT NULL,
+    name         VARCHAR(100) NOT NULL,
+    type         VARCHAR(100) NOT NULL,
+    udi          VARCHAR(50)  NOT NULL,
+    FOREIGN KEY (ward_number) REFERENCES ward(ward_number)
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_medical_equipment.png}
+    \caption{CREATE TABLE medical\_equipment execution.}
+    \label{fig:step2_ddl_create_medical_equipment}
+\end{figure}
+
+
+\textbf{Explanation:} The DDL maps the \texttt{MedicalEquipment} entity, enforcing $R_3$ by making \texttt{ward\_number} a non-null foreign key referencing the \texttt{ward} table. All stored attributes from the conceptual model are included: \texttt{name} for the device's common name, \texttt{type} for its category, and \texttt{udi} for the Unique Device Identifier. No \texttt{ON DELETE} rule is declared; MySQL's default \texttt{ON DELETE RESTRICT} applies intentionally --- a ward cannot be deleted while equipment is assigned to it, reflecting that equipment must be explicitly reassigned or removed before a ward can be decommissioned.
+
+\subsection{CREATE TABLE: medication\_inventory}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE medication_inventory (
+    stock_id        INT UNSIGNED PRIMARY KEY,
+    ward_number     INT UNSIGNED NOT NULL,
+    identifier      VARCHAR(50)  NOT NULL,
+    package_insert  TEXT,
+    expiration_date DATE         NOT NULL,
+    FOREIGN KEY (ward_number) REFERENCES ward(ward_number)
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_medication_inventory.png}
+    \caption{CREATE TABLE medication\_inventory execution.}
+    \label{fig:step2_ddl_create_medication_inventory}
+\end{figure}
+
+
+\textbf{Explanation:} Maps the \texttt{MedicationInventory} entity. The \texttt{ward\_number} foreign key implements relationship $R_4$, ensuring all stock belongs to a specific ward. All stored attributes from the conceptual model are included: \texttt{identifier} for the standard drug code, \texttt{package\_insert} as \texttt{TEXT} for the medication instructions (nullable since not all batches require stored inserts), and \texttt{expiration\_date} as \texttt{DATE} for the expiry. No \texttt{ON DELETE} rule is declared; MySQL's default \texttt{ON DELETE RESTRICT} applies intentionally --- a ward cannot be deleted while medication stock is assigned to it, ensuring no orphaned stock records are left without a ward assignment.
+
+\subsection{CREATE TABLE: medical\_staff}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE medical_staff (
+    staff_id       INT UNSIGNED PRIMARY KEY,
+    role           ENUM('Doctor','Nurse','Technician') NOT NULL,
+    specialization VARCHAR(100) NOT NULL,
+    FOREIGN KEY (staff_id) REFERENCES employee(staff_id)
+        ON DELETE CASCADE
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_medical_staff.png}
+    \caption{CREATE TABLE medical\_staff execution.}
+    \label{fig:step2_ddl_create_medical_staff}
+\end{figure}
+
+
+\textbf{Explanation:} Implements the FK-based subsumption strategy. The PK \texttt{staff\_id} is also a FK referencing the \texttt{employee} superclass. The \texttt{role} CET is mapped as an \texttt{ENUM} to enforce disjoint/complete constraints. The \texttt{specialization} attribute is stored here as it is a shared attribute of \texttt{MedicalStaff} applicable across all its subclasses. \texttt{ON DELETE CASCADE} is declared because a \texttt{medical\_staff} row is a specialisation of an \texttt{employee} row --- it cannot exist without its superclass row, so deleting an employee must automatically delete the matching medical\_staff record.
+
+\subsection{CREATE TABLE: support\_staff}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE support_staff (
+    staff_id   INT UNSIGNED PRIMARY KEY,
+    department VARCHAR(100) NOT NULL,
+    FOREIGN KEY (staff_id) REFERENCES employee(staff_id)
+        ON DELETE CASCADE
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_support_staff.png}
+    \caption{CREATE TABLE support\_staff execution.}
+    \label{fig:step2_ddl_create_support_staff}
+\end{figure}
+
+
+\textbf{Explanation:} Follows the same FK-based subsumption strategy as \texttt{medical\_staff}, where \texttt{staff\_id} acts as both the primary key and the foreign key to \texttt{employee}. The \texttt{department} attribute is the specific stored attribute of \texttt{SupportStaff} from the conceptual model. \texttt{ON DELETE CASCADE} is declared for the same reason as \texttt{medical\_staff}: the subclass record has no meaning without its superclass row.
+
+\subsection{CREATE TABLE: medical\_record}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE medical_record (
+    patient_id      INT UNSIGNED,
+    record_id       INT UNSIGNED,
+    admission_date  DATETIME     NOT NULL,
+    discharge_date  DATETIME     NULL,
+    medical_history TEXT,
+    treatments      TEXT,
+    PRIMARY KEY (patient_id, record_id),
+    FOREIGN KEY (patient_id) REFERENCES patient(patient_id)
+        ON DELETE CASCADE
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_medical_record.png}
+    \caption{CREATE TABLE medical\_record execution.}
+    \label{fig:step2_ddl_create_medical_record}
+\end{figure}
+
+
+\textbf{Explanation:} Maps the weak entity \texttt{MedicalRecord}. It receives a composite primary key using its local identifier (\texttt{record\_id}) and the identifying parent's key (\texttt{patient\_id} as FK). All stored attributes from the conceptual model are included: \texttt{admission\_date} and \texttt{discharge\_date} as \texttt{DATETIME} (discharge is nullable for currently admitted patients), \texttt{medical\_history} and \texttt{treatments} as \texttt{TEXT}. The multivalued attribute \texttt{diagnosis} is not stored here --- it is extracted into the separate \texttt{record\_diagnosis} table (see Section 2.17). \texttt{ON DELETE CASCADE} is declared on the identifying FK \texttt{patient\_id} because \texttt{MedicalRecord} is a weak entity: it cannot exist independently of the patient it belongs to, so deleting a patient must remove all their records. The \texttt{treatments TEXT} column stores a free-text clinical narrative carried over from the HW1 conceptual model and is not redundant with the \texttt{treatment} junction table (Section 2.15), which implements the structured ternary R6 relationship between staff, patients, and records --- the junction table captures which medical staff member is linked to which record, while \texttt{treatments TEXT} stores the human-readable summary of care received.
+
+\subsection{CREATE TABLE: doctor}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE doctor (
+    staff_id               INT UNSIGNED PRIMARY KEY,
+    medical_license_number VARCHAR(100) NOT NULL UNIQUE,
+    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
+        ON DELETE CASCADE
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_doctor.png}
+    \caption{CREATE TABLE doctor execution.}
+    \label{fig:step2_ddl_create_doctor}
+\end{figure}
+
+
+\textbf{Explanation:} Maps the second-level subclass \texttt{Doctor}. The PK is a FK to \texttt{medical\_staff}, and the specific attribute \texttt{medical\_license\_number} is correctly stored here. \texttt{ON DELETE CASCADE} is declared because the \texttt{doctor} row is a specialisation of a \texttt{medical\_staff} row and cannot exist without it --- deleting a medical\_staff member automatically removes their doctor record.
+
+\subsection{CREATE TABLE: nurse}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE nurse (
+    staff_id            INT UNSIGNED PRIMARY KEY,
+    certification_level VARCHAR(50)  NOT NULL,
+    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
+        ON DELETE CASCADE
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_nurse.png}
+    \caption{CREATE TABLE nurse execution.}
+    \label{fig:step2_ddl_create_nurse}
+\end{figure}
+
+
+\textbf{Explanation:} Maps the subclass \texttt{Nurse}. \texttt{staff\_id} links back to \texttt{medical\_staff}, and the \texttt{certification\_level} attribute is assigned an appropriate string datatype. \texttt{ON DELETE CASCADE} is declared for the same reason as \texttt{doctor}: the nurse row cannot exist without its parent medical\_staff row.
+
+\subsection{CREATE TABLE: medical\_technician}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE medical_technician (
+    staff_id            INT UNSIGNED  PRIMARY KEY,
+    technical_skill_set VARCHAR(255)  NOT NULL,
+    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
+        ON DELETE CASCADE
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_medical_technician.png}
+    \caption{CREATE TABLE medical\_technician execution.}
+    \label{fig:step2_ddl_create_medical_technician}
+\end{figure}
+
+
+\textbf{Explanation:} Maps the subclass \texttt{MedicalTechnician}, properly applying the foreign key relationship to the superclass and storing its specific attributes. \texttt{ON DELETE CASCADE} ensures the subclass record is removed when the parent medical\_staff row is deleted.
+
+\subsection{CREATE TABLE: staff\_shift}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE staff_shift (
+    staff_id INT UNSIGNED,
+    shift    VARCHAR(50),
+    PRIMARY KEY (staff_id, shift),
+    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
+        ON DELETE CASCADE
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_staff_shift.png}
+    \caption{CREATE TABLE staff\_shift execution.}
+    \label{fig:step2_ddl_create_staff_shift}
+\end{figure}
+
+
+\textbf{Explanation:} The multivalued attribute \texttt{shifts} is extracted into this separate table. The composite PK combines the FK referencing the parent (\texttt{staff\_id}) and the attribute value itself. \texttt{ON DELETE CASCADE} is declared so that all shift records for a staff member are automatically removed when the staff member is deleted --- shift rows have no meaning without the person they belong to.
+
+\subsection{CREATE TABLE: treatment}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE treatment (
+    staff_id   INT UNSIGNED,
+    patient_id INT UNSIGNED,
+    record_id  INT UNSIGNED,
+    PRIMARY KEY (staff_id, patient_id, record_id),
+    FOREIGN KEY (staff_id) REFERENCES medical_staff(staff_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (patient_id, record_id) REFERENCES medical_record(patient_id, record_id)
+        ON DELETE CASCADE
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_treatment.png}
+    \caption{CREATE TABLE treatment execution.}
+    \label{fig:step2_ddl_create_treatment}
+\end{figure}
+
+
+\textbf{Explanation:} The ternary relationship $R_6$ (Clinical Treatment) is mapped to a junction table. The PK is a composite of the FKs from the participating entities (\texttt{medical\_staff} and \texttt{medical\_record}). \texttt{ON DELETE CASCADE} is declared on both FKs so that treatment records are automatically removed when either the associated staff member or the associated medical record is deleted, keeping the junction table free of orphaned rows.
+
+\subsection{CREATE TABLE: prescription}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE prescription (
+    patient_id INT UNSIGNED,
+    record_id  INT UNSIGNED,
+    stock_id   INT UNSIGNED,
+    PRIMARY KEY (patient_id, record_id, stock_id),
+    FOREIGN KEY (patient_id, record_id) REFERENCES medical_record(patient_id, record_id)
+        ON DELETE CASCADE,
+    FOREIGN KEY (stock_id) REFERENCES medication_inventory(stock_id)
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_prescription.png}
+    \caption{CREATE TABLE prescription execution.}
+    \label{fig:step2_ddl_create_prescription}
+\end{figure}
+
+
+\textbf{Explanation:} The $M:N$ relationship $R_7$ is resolved via a junction table. It features a composite PK constructed from the composite FK to \texttt{medical\_record} and the FK to \texttt{medication\_inventory}. \texttt{ON DELETE CASCADE} is declared on the medical\_record FK so that all prescription rows are removed when the associated record is deleted. No cascade is declared on the medication\_inventory FK because a medication batch being removed from stock does not necessarily invalidate historical prescription records.
+
+\subsection{CREATE TABLE: record\_diagnosis}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+CREATE TABLE record_diagnosis (
+    patient_id INT UNSIGNED NOT NULL,
+    record_id  INT UNSIGNED NOT NULL,
+    diagnosis  VARCHAR(255) NOT NULL,
+    PRIMARY KEY (patient_id, record_id, diagnosis),
+    FOREIGN KEY (patient_id, record_id)
+        REFERENCES medical_record(patient_id, record_id)
+        ON DELETE CASCADE ON UPDATE CASCADE
+);
+\end{lstlisting}
+
+\textbf{Screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step2/step2_ddl_create_record_diagnosis.png}
+    \caption{CREATE TABLE record\_diagnosis execution.}
+    \label{fig:step2_ddl_create_record_diagnosis}
+\end{figure}
+
+
+\textbf{Explanation:} The multivalued attribute \texttt{diagnosis} on \texttt{MedicalRecord} is extracted into this separate table, applying the same mapping rule used for \texttt{shifts} $\rightarrow$ \texttt{staff\_shift}. In HW1, \texttt{diagnosis} is explicitly classified as \texttt{\{Atomic, Multi-valued, Stored\}}, requiring its own relation. The composite PK \texttt{(patient\_id, record\_id, diagnosis)} ensures that the same diagnosis string cannot appear twice for the same medical record, while still allowing a single record to have multiple diagnoses. The composite FK references \texttt{medical\_record(patient\_id, record\_id)} with \texttt{ON DELETE CASCADE ON UPDATE CASCADE} so that all diagnosis entries are automatically removed when their parent record is deleted or updated.
+
+\subsection{Final Output: Instantiated Database Schema}
+
+\textbf{Output:} Database with empty tables with their respective primary keys, foreign keys, and constraints for each ET instantiated (16 tables total). This final output directly corresponds to and correctly implements the full logical model provided in Step 1 (refer back to \textit{Figure 4: Full logical database schema mapped in the IDE}).
+
+%----------------------------------------------------------------------
+\section{Step 3: Database Population}
+%----------------------------------------------------------------------
+
+\textbf{Input:} The logical database schema and the empty \texttt{medical\_ward} database instantiated in Step 2, comprising all 16 tables.
+
+Sample data was generated with the assistance of Claude Sonnet 4.6 and manually verified for domain correctness and referential integrity.
+
+\subsection{Data Sufficiency Plan}
+
+The data across all 16 tables has been planned to satisfy the requirements for Steps 4--7:
+
+\begin{itemize}
+    \item \textbf{Step 4 (Select):} The \texttt{doctor} and \texttt{nurse} tables have rows with a compatible single-column schema (\texttt{staff\_id}), enabling Union, Intersection, and Difference queries across two genuinely different source relations ($R_1 \neq R_2$). The \texttt{ward} table has 3 rows and \texttt{medication\_inventory} has 3 rows, producing 9 combinations for the Cartesian Product. The \texttt{employee} and \texttt{medical\_staff} tables have enough rows with varied attribute values to demonstrate Selection, Projection, and ThetaJoin.
+    \item \textbf{Step 5 (Insert):} Sufficient existing rows in \texttt{ward}, \texttt{employee}, and \texttt{medical\_staff} to demonstrate simple and complex INSERT operations without violating uniqueness constraints. An existing row in \texttt{patient} provides the target for a REPLACE demonstration.
+    \item \textbf{Step 6 (Update):} The \texttt{employee} table has a FK (\texttt{ward\_number}) referencing \texttt{ward} with \texttt{ON UPDATE CASCADE}, supporting a cascade UPDATE of the ward PK that propagates to employee records.
+    \item \textbf{Step 7 (Delete):} The \texttt{employee} $\rightarrow$ \texttt{medical\_staff} $\rightarrow$ \texttt{doctor} FK chain with \texttt{ON DELETE CASCADE} supports a CASCADE DELETE: deleting an \texttt{employee} row automatically removes the linked \texttt{medical\_staff} and \texttt{doctor} rows.
+\end{itemize}
+
+\subsection{Data Files and Upload Order}
+
+\textbf{Upload order} (tables providing FK values must be populated first, following the order from Step 1.2):
+
+\texttt{ward} $\rightarrow$ \texttt{patient} $\rightarrow$ \texttt{employee} $\rightarrow$ \texttt{bed} $\rightarrow$ \texttt{medical\_equipment} $\rightarrow$ \texttt{medication\_inventory} $\rightarrow$ \texttt{medical\_staff} $\rightarrow$ \texttt{support\_staff} $\rightarrow$ \texttt{medical\_record} $\rightarrow$ \texttt{record\_diagnosis} $\rightarrow$ \texttt{doctor} $\rightarrow$ \texttt{nurse} $\rightarrow$ \texttt{medical\_technician} $\rightarrow$ \texttt{staff\_shift} $\rightarrow$ \texttt{treatment} $\rightarrow$ \texttt{prescription}
+
+\texttt{record\_diagnosis} is loaded after \texttt{medical\_record} because it holds a composite FK referencing \texttt{medical\_record(patient\_id, record\_id)}.
+
+Before loading, external file access is enabled:
+
+\begin{lstlisting}[style=sqlstyle]
+SET GLOBAL local_infile = 1;
+\end{lstlisting}
+
+Also all files were copied to the docker container:
+
+\begin{lstlisting}[style=bashstyle]
+docker cp ./database-content/. db-hw2-mysql:var/lib/mysql-files/
+\end{lstlisting}
+
+%--- ward ---
+\subsubsection*{Table: ward}
+
+\textbf{CSV file \texttt{ward.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+1,Cardiology,Floor 2,10
+2,Neurology,Floor 3,8
+3,Pediatrics,Floor 1,12
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/ward.csv'
+INTO TABLE ward
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n';
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_ward.png}
+    \caption{LOAD execution for ward.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_ward.png}
+    \caption{Contents of the ward table.}
+\end{figure}
+
+
+\textbf{Explanation:} 3 wards loaded with all stored attributes: ward 1 (Cardiology, Floor 2, capacity 10), ward 2 (Neurology, Floor 3, capacity 8), ward 3 (Pediatrics, Floor 1, capacity 12). All subsequent tables referencing \texttt{ward\_number} will use values from \{1, 2, 3\}, guaranteeing referential integrity. Three distinct wards are sufficient to support multi-ward filtering in select queries, a non-trivial Cartesian Product, and a cascade UPDATE that propagates to child records.
+
+%--- patient ---
+\subsubsection*{Table: patient}
+
+\textbf{CSV file \texttt{patient.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+1,MRN-001,Oleksiy,Melnyk,Male,1985-03-12
+2,MRN-002,Natalia,Kravchenko,Female,1990-07-24
+3,MRN-003,Vasyl,Tkachenko,Male,1978-11-05
+4,MRN-004,Iryna,Moroz,Female,2001-02-18
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/patient.csv'
+INTO TABLE patient
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n';
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_patient.png}
+    \caption{LOAD execution for patient.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_patient.png}
+    \caption{Contents of the patient table.}
+\end{figure}
+
+
+\textbf{Explanation:} 4 patients loaded with full demographic data: unique MRN values, first and last names, gender, and date of birth. FK alignment: \texttt{patient\_id} values 1--4 will be referenced as FKs by \texttt{bed.patient\_id} and \texttt{medical\_record.patient\_id}. Four patients are sufficient to cover bed occupancy, multiple medical records per patient, and cascade delete scenarios in Steps 6--7.
+
+%--- employee ---
+\subsubsection*{Table: employee}
+
+\textbf{CSV file \texttt{employee.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+1,Anna,Kovalenko,Medical,1
+2,Ivan,Shevchenko,Medical,1
+3,Olena,Petrenko,Medical,2
+4,Dmytro,Savchenko,Medical,2
+5,Mykola,Bondarenko,Support,1
+6,Iryna,Lysenko,Support,2
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/employee.csv'
+INTO TABLE employee
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n';
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_employee.png}
+    \caption{LOAD execution for employee.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_employee.png}
+    \caption{Contents of the employee table.}
+\end{figure}
+
+
+\textbf{Explanation:} 6 employees loaded: staff\_id 1--4 are Medical category (will become medical\_staff subclass entries); staff\_id 5--6 are Support (will become support\_staff entries). All \texttt{ward\_number} values (1 and 2) exist in \texttt{ward} --- referential integrity confirmed. Six rows are sufficient to populate both subsumption subclasses, support ward-level filtering in select queries, and provide the multi-level FK chain required for cascade operations.
+
+%--- bed ---
+\subsubsection*{Table: bed}
+
+\textbf{CSV file \texttt{bed.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+1,1,1,101,1
+1,2,2,102,1
+2,1,3,201,1
+2,2,\N,202,0
+3,1,\N,301,0
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/bed.csv'
+INTO TABLE bed
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n'
+(ward_number, bed_id, @p, number, status)
+SET patient_id = NULLIF(@p, '\\N');
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_bed.png}
+    \caption{LOAD execution for bed.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_bed.png}
+    \caption{Contents of the bed table.}
+\end{figure}
+
+
+\textbf{Explanation:} 5 beds loaded across 3 wards. Beds (1,1), (1,2), and (2,1) are occupied (status=1) by patients 1, 2, and 3 respectively with their visible bed numbers 101, 102, and 201. Beds (2,2) and (3,1) are unoccupied (status=0, patient\_id=NULL) with numbers 202 and 301. The variable \texttt{@p} handles the NULL patient\_id entries using \texttt{NULLIF}. FK alignment confirmed for all non-null \texttt{patient\_id} values. Five rows are sufficient to represent both occupied and vacant beds across multiple wards.
+
+%--- medical_equipment ---
+\subsubsection*{Table: medical\_equipment}
+
+\textbf{CSV file \texttt{medical\_equipment.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+1,1,Ventilator A,Respiratory,UDI-EQ-001
+2,1,ECG Monitor,Cardiac,UDI-EQ-002
+3,2,MRI Scanner,Imaging,UDI-EQ-003
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/medical_equipment.csv'
+INTO TABLE medical_equipment
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n';
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_medical_equipment.png}
+    \caption{LOAD execution for medical\_equipment.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_medical_equipment.png}
+    \caption{Contents of the medical\_equipment table.}
+\end{figure}
+
+
+\textbf{Explanation:} 3 equipment items loaded with all stored attributes: 2 in ward 1 (Ventilator A, ECG Monitor) and 1 in ward 2 (MRI Scanner), each with a name, type, and UDI. FK alignment confirmed (\texttt{ward\_number} values 1 and 2 exist in \texttt{ward}). Three rows across two wards are sufficient to confirm the optional participation of the Ward--Equipment relationship --- ward 3 intentionally has no equipment.
+
+%--- medication_inventory ---
+\subsubsection*{Table: medication\_inventory}
+
+\textbf{CSV file \texttt{medication\_inventory.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+1,1,NDC-12345,Take twice daily,2026-12-31
+2,2,NDC-67890,Take once daily,2027-06-30
+3,1,NDC-11223,Take three times daily,2026-09-15
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/medication_inventory.csv'
+INTO TABLE medication_inventory
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n';
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_medication_inventory.png}
+    \caption{LOAD execution for medication\_inventory.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_medication_inventory.png}
+    \caption{Contents of the medication\_inventory table.}
+\end{figure}
+
+
+\textbf{Explanation:} 3 stock items loaded with all stored attributes: drug codes (NDC-12345, NDC-67890, NDC-11223), package insert instructions, and expiration dates. Stock\_id 1 and 3 are in ward 1, stock\_id 2 in ward 2. FK alignment confirmed. Three rows are sufficient to produce a meaningful Cartesian Product with \texttt{ward} and to ensure all stock items are referenced by at least one prescription row.
+
+%--- medical_staff ---
+\subsubsection*{Table: medical\_staff}
+
+\textbf{CSV file \texttt{medical\_staff.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+1,Doctor,Cardiology
+2,Doctor,Neurology
+3,Nurse,Intensive Care
+4,Technician,Radiology
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/medical_staff.csv'
+INTO TABLE medical_staff
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n';
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_medical_staff.png}
+    \caption{LOAD execution for medical\_staff.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_medical_staff.png}
+    \caption{Contents of the medical\_staff table.}
+\end{figure}
+
+
+\textbf{Explanation:} 4 medical staff loaded with role and specialization: 2 Doctors (staff\_id 1 --- Cardiology, staff\_id 2 --- Neurology), 1 Nurse (staff\_id 3 --- Intensive Care), 1 Technician (staff\_id 4 --- Radiology). All \texttt{staff\_id} values match Medical employees in \texttt{employee}. Four rows are sufficient to cover all three clinical roles, produce a duplicate role value needed for the Distinct Projection query, and populate the downstream \texttt{doctor}, \texttt{nurse}, and \texttt{medical\_technician} subclass tables.
+
+%--- support_staff ---
+\subsubsection*{Table: support\_staff}
+
+\textbf{CSV file \texttt{support\_staff.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+5,Administration
+6,Maintenance
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/support_staff.csv'
+INTO TABLE support_staff
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n';
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_support_staff.png}
+    \caption{LOAD execution for support\_staff.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_support_staff.png}
+    \caption{Contents of the support\_staff table.}
+\end{figure}
+
+
+\textbf{Explanation:} 2 support staff loaded with department information: staff\_id 5 in Administration, staff\_id 6 in Maintenance. FK alignment confirmed: staff\_id 5 and 6 correspond to Support category employees in \texttt{employee}. Two rows are sufficient to complete the first-level subsumption hierarchy, ensuring every employee is classified into either \texttt{medical\_staff} or \texttt{support\_staff}.
+
+%--- medical_record ---
+\subsubsection*{Table: medical\_record}
+
+\textbf{CSV file \texttt{medical\_record.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+1,1,2025-01-10 08:00:00,\N,Hypertension,ECG monitoring
+2,1,2025-01-12 09:00:00,2025-01-20 11:00:00,Migraine,Pain management
+3,1,2025-01-15 07:30:00,\N,Epilepsy,Neurological assessment
+3,2,2024-11-01 10:00:00,2024-11-10 14:00:00,Fracture,Orthopedic care
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/medical_record.csv'
+INTO TABLE medical_record
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n'
+(patient_id, record_id, admission_date, @d, medical_history, treatments)
+SET discharge_date = NULLIF(@d, '\\N');
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_medical_record.png}
+    \caption{LOAD execution for medical\_record.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_medical_record.png}
+    \caption{Contents of the medical\_record table.}
+\end{figure}
+
+
+\textbf{Explanation:} 4 records loaded with all stored attributes. Patients 1 and 3 have a \texttt{NULL} discharge\_date (still admitted); patients 2 and 3 (record 2) have been discharged. The variable \texttt{@d} handles the NULL discharge\_date entries using \texttt{NULLIF}, the same technique as the nullable \texttt{patient\_id} in \texttt{bed}. Patient 3 has two records, demonstrating the 1-to-many Patient--MedicalRecord relationship. The \texttt{diagnosis} values shown in \texttt{medical\_history} are stored as text summaries; the formal multivalued \texttt{diagnosis} attribute is loaded separately into \texttt{record\_diagnosis}. FK alignment confirmed for all \texttt{patient\_id} values.
+
+%--- record_diagnosis ---
+\subsubsection*{Table: record\_diagnosis}
+
+\textbf{CSV file \texttt{record\_diagnosis.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+1,1,Hypertension
+2,1,Migraine
+3,1,Epilepsy
+3,1,Hypertension
+3,2,Femur Fracture
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/record_diagnosis.csv'
+INTO TABLE record_diagnosis
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n';
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_record_diagnosis.png}
+    \caption{LOAD execution for record\_diagnosis.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_record_diagnosis.png}
+    \caption{Contents of the record\_diagnosis table.}
+\end{figure}
+
+
+\textbf{Explanation:} 5 diagnosis records loaded. Patient 3's record 1 has two diagnoses (Epilepsy and Hypertension), directly demonstrating the multivalued nature of the \texttt{diagnosis} attribute that motivated extracting it into a separate table --- a single medical record can have multiple diagnoses stored as individual rows. All \texttt{(patient\_id, record\_id)} pairs match existing rows in \texttt{medical\_record} --- referential integrity confirmed. The composite PK \texttt{(patient\_id, record\_id, diagnosis)} correctly prevents the same diagnosis from being duplicated for the same record while allowing multiple different diagnoses per record.
+
+%--- doctor ---
+\subsubsection*{Table: doctor}
+
+\textbf{CSV file \texttt{doctor.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+1,LIC-UA-10234
+2,LIC-UA-10235
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/doctor.csv'
+INTO TABLE doctor
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n';
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_doctor.png}
+    \caption{LOAD execution for doctor.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_doctor.png}
+    \caption{Contents of the doctor table.}
+\end{figure}
+
+
+\textbf{Explanation:} 2 doctors loaded with unique license numbers. FK alignment confirmed (staff\_id 1 and 2 have role `Doctor' in \texttt{medical\_staff}). Two rows are sufficient to form a non-empty $R_1$ for the Union, Intersection, and Difference queries, and to provide FK entries for the cascade DELETE chain in Step 7.
+
+%--- nurse ---
+\subsubsection*{Table: nurse}
+
+\textbf{CSV file \texttt{nurse.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+3,RN-Level-II
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/nurse.csv'
+INTO TABLE nurse
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n';
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_nurse.png}
+    \caption{LOAD execution for nurse.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_nurse.png}
+    \caption{Contents of the nurse table.}
+\end{figure}
+
+
+\textbf{Explanation:} 1 nurse loaded. FK alignment confirmed (staff\_id 3 has role `Nurse' in \texttt{medical\_staff}). One row is sufficient to form a non-empty $R_2$ that is fully disjoint from $R_1 = \text{doctor}$, enabling meaningful Union, Intersection, and Difference results.
+
+%--- medical_technician ---
+\subsubsection*{Table: medical\_technician}
+
+\textbf{CSV file \texttt{medical\_technician.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+4,Cardiac Monitoring
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/medical_technician.csv'
+INTO TABLE medical_technician
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n';
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_medical_technician.png}
+    \caption{LOAD execution for medical\_technician.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_medical_technician.png}
+    \caption{Contents of the medical\_technician table.}
+\end{figure}
+
+
+\textbf{Explanation:} 1 medical technician loaded. FK alignment confirmed (staff\_id 4 has role `Technician' in \texttt{medical\_staff}). One row is sufficient to complete the second-level specialization hierarchy, ensuring all 4 Medical staff members are classified and the $\{\text{disjoint, complete}\}$ constraint from HW1 is satisfied at the data level.
+
+%--- staff_shift ---
+\subsubsection*{Table: staff\_shift}
+
+\textbf{CSV file \texttt{staff\_shift.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+1,Morning
+2,Night
+3,Morning
+3,Evening
+4,Night
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/staff_shift.csv'
+INTO TABLE staff_shift
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n';
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_staff_shift.png}
+    \caption{LOAD execution for staff\_shift.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_staff_shift.png}
+    \caption{Contents of the staff\_shift table.}
+\end{figure}
+
+
+\textbf{Explanation:} 5 shift records loaded. Staff member 3 (nurse) has two shifts (Morning and Evening), demonstrating the multivalued nature of this extracted attribute. FK alignment confirmed for all \texttt{staff\_id} values. Five rows across three distinct shift values are sufficient to support shift-level filtering queries and to confirm that the composite PK correctly allows multiple shifts per person.
+
+%--- treatment ---
+\subsubsection*{Table: treatment}
+
+\textbf{CSV file \texttt{treatment.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+1,1,1
+2,2,1
+3,3,1
+1,3,2
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/treatment.csv'
+INTO TABLE treatment
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n';
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_treatment.png}
+    \caption{LOAD execution for treatment.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_treatment.png}
+    \caption{Contents of the treatment table.}
+\end{figure}
+
+
+\textbf{Explanation:} 4 treatment records loaded. All FK pairs validated: staff\_id values 1, 2, 3 exist in \texttt{medical\_staff}; all \texttt{(patient\_id, record\_id)} pairs exist in \texttt{medical\_record}. Four rows are sufficient to demonstrate the many-to-many semantics of the ternary $R_6$ relationship and to provide dependent rows that will be removed during cascade delete operations in Step 7.
+
+%--- prescription ---
+\subsubsection*{Table: prescription}
+
+\textbf{CSV file \texttt{prescription.csv}:}
+
+\begin{lstlisting}[style=csvstyle]
+1,1,1
+2,1,2
+3,1,3
+3,2,1
+\end{lstlisting}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+LOAD DATA INFILE '/var/lib/mysql-files/prescription.csv'
+INTO TABLE prescription
+FIELDS TERMINATED BY ','
+LINES TERMINATED BY '\n';
+\end{lstlisting}
+
+\textbf{Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_load_prescription.png}
+    \caption{LOAD execution for prescription.}
+\end{figure}
+
+
+\textbf{Table content screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step3/step3_table_prescription.png}
+    \caption{Contents of the prescription table.}
+\end{figure}
+
+
+\textbf{Explanation:} 4 prescriptions loaded. All FK pairs validated: \texttt{(patient\_id, record\_id)} values match \texttt{medical\_record}; \texttt{stock\_id} values 1--3 exist in \texttt{medication\_inventory}. Four rows are sufficient to cover all stock items and to provide dependent rows that are removed during cascade delete operations in Step 7.
+
+\textbf{Output:} Database with all 16 tables populated with the \texttt{LOAD DATA} queries provided above.
+
+%----------------------------------------------------------------------
+\section{Step 4: Simple SELECT Queries}
+%----------------------------------------------------------------------
+
+\textbf{Input:}
+\begin{itemize}
+    \item The logical schema of the database developed in the step 1.
+    \item The populated \texttt{medical\_ward} database from step 3.
+\end{itemize}
+
+\subsection{Union Query}
+
+\textbf{Natural language description:} Retrieve all \texttt{staff\_id} values that belong to either a doctor or a nurse --- every clinical specialist registered in the medical ward.
+
+\textbf{Relational Algebra:} $R = R_1 \cup R_2$, where $R_1 = \text{doctor(staff\_id)}$, $R_2 = \text{nurse(staff\_id)}$
+
+\textbf{Input tables:}
+
+\texttt{doctor} ($R_1$):
+
+\begin{center}
+\begin{tabular}{|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{medical\_license\_number} \\
+\hline
+1 & LIC-UA-10234 \\
+2 & LIC-UA-10235 \\
+\hline
+\end{tabular}
+\end{center}
+
+\texttt{nurse} ($R_2$):
+
+\begin{center}
+\begin{tabular}{|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{certification\_level} \\
+\hline
+3 & RN-Level-II \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+SELECT staff_id FROM doctor
+
+UNION
+
+SELECT staff_id FROM nurse;
+\end{lstlisting}
+
+\textbf{Output --- Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.60\textwidth]{./img/step4/step4_union_result.png}
+    \caption{Union query result.}
+\end{figure}
+
+
+\textbf{Explanation of correctness:} The \texttt{UNION} operator returns all distinct \texttt{staff\_id} values from both source relations. $R_1$ contributes $\{1, 2\}$ and $R_2$ contributes $\{3\}$, so $R_1 \cup R_2 = \{1, 2, 3\}$ and it is exactly what we got as the result of the query, so it is correct. Also since \texttt{doctor} and \texttt{nurse} are genuinely distinct relations in the schema ($R_1 \neq R_2$), the bonus condition is satisfied.
+
+\subsection{Intersection Query}
+
+\textbf{Natural language description:} Retrieve all \texttt{staff\_id} values that are simultaneously classified as both a doctor and a nurse --- any staff member appearing in both the \texttt{doctor} and \texttt{nurse} tables.
+
+\textbf{Relational Algebra:} $R = R_1 \cap R_2$, where $R_1 = \text{doctor(staff\_id)}$, $R_2 = \text{nurse(staff\_id)}$
+
+\textbf{Input tables:}
+
+\texttt{doctor} ($R_1$):
+
+\begin{center}
+\begin{tabular}{|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{medical\_license\_number} \\
+\hline
+1 & LIC-UA-10234 \\
+2 & LIC-UA-10235 \\
+\hline
+\end{tabular}
+\end{center}
+
+\texttt{nurse} ($R_2$):
+
+\begin{center}
+\begin{tabular}{|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{certification\_level} \\
+\hline
+3 & RN-Level-II \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+SELECT staff_id FROM doctor
+
+INTERSECT
+
+SELECT staff_id FROM nurse;
+\end{lstlisting}
+
+\textbf{Output --- Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.60\textwidth]{./img/step4/step4_intersection_result.png}
+    \caption{Intersection query result.}
+\end{figure}
+
+
+\textbf{Explanation of correctness:} The \texttt{INTERSECT} operator returns only \texttt{staff\_id} values present in \textit{both} $R_1$ and $R_2$. $R_1 = \{1, 2\}$ and $R_2 = \{3\}$ are completely disjoint, so $R_1 \cap R_2 = \varnothing$ and it is exactly what we got as the result of the query, so it is correct. Also since \texttt{doctor} and \texttt{nurse} are genuinely distinct relations in the schema ($R_1 \neq R_2$), the bonus condition is satisfied.
+
+\subsection{Difference Query}
+
+\textbf{Natural language description:} Retrieve all \texttt{staff\_id} values that are classified as doctors but not as nurses ($R_1 \setminus R_2$). The non-commutativity of set difference is demonstrated by also computing $R_2 \setminus R_1$.
+
+\textbf{Relational Algebra:} $R = R_1 \setminus R_2$ (and $R = R_2 \setminus R_1$ for non-commutativity proof)
+
+\textbf{Input tables:}
+
+\texttt{doctor} ($R_1$):
+
+\begin{center}
+\begin{tabular}{|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{medical\_license\_number} \\
+\hline
+1 & LIC-UA-10234 \\
+2 & LIC-UA-10235 \\
+\hline
+\end{tabular}
+\end{center}
+
+\texttt{nurse} ($R_2$):
+
+\begin{center}
+\begin{tabular}{|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{certification\_level} \\
+\hline
+3 & RN-Level-II \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Queries:}
+
+\begin{lstlisting}[style=sqlstyle]
+SELECT staff_id FROM doctor
+
+EXCEPT
+
+SELECT staff_id FROM nurse;
+\end{lstlisting}
+
+\begin{lstlisting}[style=sqlstyle]
+SELECT staff_id FROM nurse
+
+EXCEPT
+
+SELECT staff_id FROM doctor;
+\end{lstlisting}
+
+\textbf{Output --- Execution result screenshots:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.60\textwidth]{./img/step4/step4_difference_r1_r2_result.png}
+    \caption{Difference query $R_1 \setminus R_2$ result.}
+\end{figure}
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.60\textwidth]{./img/step4/step4_difference_r2_r1_result.png}
+    \caption{Difference query $R_2 \setminus R_1$ result.}
+\end{figure}
+
+
+\textbf{Explanation of correctness:} The \texttt{EXCEPT} operator returns rows present in $R_1$ but absent in $R_2$. Because $R_1 = \{1, 2\}$ and $R_2 = \{3\}$ are disjoint, $R_1 \setminus R_2 = R_1 = \{1, 2\}$ --- both doctors are retained. Symmetrically, $R_2 \setminus R_1 = R_2 = \{3\}$ --- the single nurse is retained. The two results are different ($\{1, 2\}$ vs $\{3\}$), confirming that set difference is non-commutative ($R_1 \setminus R_2 \neq R_2 \setminus R_1$). It is exactly what we got as the result of the two queries, so they are correct. Also since \texttt{doctor} and \texttt{nurse} are genuinely distinct relations in the schema ($R_1 \neq R_2$), the bonus condition is satisfied.
+
+\subsection{Cartesian Product Query}
+
+\textbf{Natural language description:} Generate all possible combinations of wards and medication stock items, pairing every ward with every item in the medication inventory regardless of their actual FK assignment.
+
+\textbf{Relational Algebra:} $R = R_1 \times R_2$, where $R_1 = \text{ward}$, $R_2 = \text{medication\_inventory}$
+
+\textbf{Input tables:}
+
+\texttt{ward} ($R_1$):
+
+\begin{center}
+\begin{tabular}{|c|c|c|c|}
+\hline
+\textbf{ward\_number} & \textbf{specialty} & \textbf{location} & \textbf{capacity} \\
+\hline
+1 & Cardiology & Floor 2 & 10 \\
+2 & Neurology  & Floor 3 & 8  \\
+3 & Pediatrics & Floor 1 & 12 \\
+\hline
+\end{tabular}
+\end{center}
+
+\texttt{medication\_inventory} ($R_2$):
+
+\begin{center}
+\small
+\begin{tabular}{|c|c|c|c|c|}
+\hline
+\textbf{stock\_id} & \textbf{ward\_number} & \textbf{identifier} & \textbf{package\_insert} & \textbf{expiration\_date} \\
+\hline
+1 & 1 & NDC-12345 & Take twice daily       & 2026-12-31 \\
+2 & 2 & NDC-67890 & Take once daily        & 2027-06-30 \\
+3 & 1 & NDC-11223 & Take three times daily & 2026-09-15 \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+SELECT w.ward_number      AS ward_number,
+       w.specialty        AS ward_specialty,
+       w.location         AS ward_location,
+       w.capacity         AS ward_capacity,
+       mi.stock_id        AS stock_id,
+       mi.ward_number     AS stock_home_ward,
+       mi.identifier      AS drug_code,
+       mi.package_insert  AS instructions,
+       mi.expiration_date AS expires
+FROM ward AS w
+CROSS JOIN medication_inventory AS mi;
+\end{lstlisting}
+
+\textbf{Output --- Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.90\textwidth]{./img/step4/step4_cartesian_result.png}
+    \caption{Cartesian product query result.}
+\end{figure}
+
+
+\textbf{Explanation of correctness:} \texttt{CROSS JOIN} produces every ordered pair from $R_1 \times R_2$. With $|R_1| = 3$ and $|R_2| = 3$, the result contains $|R_1| \times |R_2| = 9$ rows, as confirmed by the output. Each of the three wards (1, 2, 3) is paired with each of the three stock items (stock\_id 1, 2, 3). All attributes from both source relations are present in the result, reflecting the full schema of $R_1 \times R_2$.
+
+\subsection{Selection Query}
+
+\textbf{Natural language description:} Find all employees of the Medical category who are assigned to ward 1.
+
+\textbf{Relational Algebra:} $R = \sigma_{(category = \text{`Medical'} \land ward\_number = 1)}(\text{employee})$
+
+\textbf{Input table:}
+
+\texttt{employee}:
+
+\begin{center}
+\begin{tabular}{|c|c|c|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{first\_name} & \textbf{last\_name} & \textbf{category} & \textbf{ward\_number} \\
+\hline
+1 & Anna   & Kovalenko  & Medical & 1 \\
+2 & Ivan   & Shevchenko & Medical & 1 \\
+3 & Olena  & Petrenko   & Medical & 2 \\
+4 & Dmytro & Savchenko  & Medical & 2 \\
+5 & Mykola & Bondarenko & Support & 1 \\
+6 & Iryna  & Lysenko    & Support & 2 \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+SELECT *
+FROM employee
+WHERE category = 'Medical'
+  AND ward_number = 1;
+\end{lstlisting}
+
+\textbf{Output --- Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.80\textwidth]{./img/step4/step4_selection_result.png}
+    \caption{Selection query result.}
+\end{figure}
+
+
+\textbf{Explanation of correctness:} The selection predicate \texttt{category = 'Medical' AND ward\_number = 1} filters all 6 rows of \texttt{employee} to retain only those satisfying both conditions. Employees with staff\_id 3 and 4 are Medical-category but assigned to ward 2, so the \texttt{ward\_number = 1} predicate excludes them. Employees with staff\_id 5 and 6 are in ward 1 but belong to the Support category, so the \texttt{category = 'Medical'} predicate excludes them. Only Anna Kovalenko (staff\_id 1) and Ivan Shevchenko (staff\_id 2) satisfy both predicates simultaneously. It is the same as the result of the query so it is correct.
+
+\subsection{Projection Query}
+
+\textbf{Natural language description:} List all clinical roles present in the medical staff --- first with duplicates retained (plain projection), then with duplicates eliminated (distinct projection) --- to demonstrate the practical difference between the two.
+
+\textbf{Relational Algebra:}
+\begin{itemize}
+    \item Plain projection: $\pi_{role}(\text{medical\_staff})$
+    \item Distinct projection: $\Pi_{role}(\text{medical\_staff})$
+\end{itemize}
+
+\textbf{Input table:}
+
+\texttt{medical\_staff}:
+
+\begin{center}
+\begin{tabular}{|c|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{role} & \textbf{specialization} \\
+\hline
+1 & Doctor     & Cardiology     \\
+2 & Doctor     & Neurology      \\
+3 & Nurse      & Intensive Care \\
+4 & Technician & Radiology      \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Queries:}
+
+Plain projection:
+\begin{lstlisting}[style=sqlstyle]
+SELECT role
+FROM medical_staff;
+\end{lstlisting}
+
+Distinct projection:
+\begin{lstlisting}[style=sqlstyle]
+SELECT DISTINCT role
+FROM medical_staff;
+\end{lstlisting}
+
+\textbf{Output --- Execution result screenshots:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.55\textwidth]{./img/step4/step4_projection_plain_result.png}
+    \caption{Plain projection query result.}
+\end{figure}
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.55\textwidth]{./img/step4/step4_projection_distinct_result.png}
+    \caption{Distinct projection query result.}
+\end{figure}
+
+
+\textbf{Explanation of correctness:} The plain \texttt{SELECT role} should return all 4 rows from the \texttt{role} column, preserving the duplicate \texttt{Doctor} entry (both staff\_id 1 and staff\_id 2 hold the Doctor role). The \texttt{SELECT DISTINCT role} should eliminate duplicates, collapsing the two \texttt{Doctor} rows into one, and produces 3 unique role values: \texttt{Doctor}, \texttt{Nurse}, and \texttt{Technician}. The reduction from 4 rows to 3 rows confirms that \texttt{DISTINCT} correctly removes exactly one duplicate. Both results of the queries are consistent with what was expected so queries are correct.
+
+\subsection{ThetaJoin Query}
+
+\textbf{Natural language description:} Retrieve the combined employee profile and clinical role of every medical staff member who is \textbf{not} assigned to ward 2, by joining the \texttt{employee} and \texttt{medical\_staff} tables under a compound theta condition: staff IDs must match (equality) \textbf{and} the ward must differ from ward 2 (inequality).
+
+\textbf{Relational Algebra:} $R = \text{employee} \bowtie_{\theta} \text{medical\_staff}$, where $\theta : (\text{employee.staff\_id} = \text{medical\_staff.staff\_id}) \land (\text{employee.ward\_number} \neq 2)$
+
+\textbf{Input tables:}
+
+\texttt{employee} ($R_1$):
+
+\begin{center}
+\begin{tabular}{|c|c|c|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{first\_name} & \textbf{last\_name} & \textbf{category} & \textbf{ward\_number} \\
+\hline
+1 & Anna   & Kovalenko  & Medical & 1 \\
+2 & Ivan   & Shevchenko & Medical & 1 \\
+3 & Olena  & Petrenko   & Medical & 2 \\
+4 & Dmytro & Savchenko  & Medical & 2 \\
+5 & Mykola & Bondarenko & Support & 1 \\
+6 & Iryna  & Lysenko    & Support & 2 \\
+\hline
+\end{tabular}
+\end{center}
+
+\texttt{medical\_staff} ($R_2$):
+
+\begin{center}
+\begin{tabular}{|c|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{role} & \textbf{specialization} \\
+\hline
+1 & Doctor     & Cardiology     \\
+2 & Doctor     & Neurology      \\
+3 & Nurse      & Intensive Care \\
+4 & Technician & Radiology      \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+SELECT e.staff_id,
+       e.first_name,
+       e.last_name,
+       e.ward_number,
+       ms.role,
+       ms.specialization
+FROM employee AS e, medical_staff AS ms
+WHERE e.staff_id = ms.staff_id
+  AND e.ward_number <> 2;
+\end{lstlisting}
+
+\textbf{Output --- Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{./img/step4/step4_thetajoin_result.png}
+    \caption{ThetaJoin query result.}
+\end{figure}
+
+
+\textbf{Explanation of correctness:} A ThetaJoin is formally defined as a Cartesian product followed by a selection under predicate $\theta$. The SQL form \texttt{FROM $R_1$, $R_2$ WHERE $\theta$} makes this two-phase structure explicit. The equality condition \texttt{e.staff\_id = ms.staff\_id} narrows the cross product to the 4 matched pairs where an employee row corresponds to a medical staff row (staff\_id 1, 2, 3, 4). The inequality condition \texttt{e.ward\_number <> 2} then eliminates staff\_id 3 (Olena Petrenko, Nurse, ward 2) and staff\_id 4 (Dmytro Savchenko, Technician, ward 2). Support staff (staff\_id 5 and 6) are absent from \texttt{medical\_staff} entirely and therefore produce no matching pairs regardless of the ward condition. The two remaining rows --- Anna Kovalenko (Doctor, Cardiology, ward 1) and Ivan Shevchenko (Doctor, Neurology, ward 1) --- are the only tuples that satisfy both components of $\theta$ simultaneously. It is exactly what we got as the result of the query, so it is correct.
+
+\textbf{Output:} Results of the 7 relational algebra operations which were conducted and conclusions about their correctness.
+
+%----------------------------------------------------------------------
+\section{Step 5: Add New Data --- INSERT and REPLACE Queries}
+%----------------------------------------------------------------------
+
+\textbf{Input:}
+\begin{itemize}
+    \item The logical schema of the database developed in the step 1.
+    \item The populated \texttt{medical\_ward} database from step 3.
+\end{itemize}
+
+The three queries below demonstrate: (5.1) a simple single-table \texttt{INSERT}, (5.2) a complex multi-table \texttt{INSERT} that spans the full FK chain from \texttt{ward} down through the subsumption hierarchy to \texttt{doctor}, and (5.3) a \texttt{REPLACE} query with an explicit comparison against \texttt{INSERT} to make the behavioural difference visible.
+
+\subsection{Simple INSERT Query}
+
+\textbf{Natural language description:} Add a new ward (ward number 4, specialty Oncology, located on Floor 4, capacity 15) to the hospital.
+
+\textbf{Input table schema and data --- \texttt{ward} before insertion:}
+
+\begin{center}
+\begin{tabular}{|c|c|c|c|}
+\hline
+\textbf{ward\_number} & \textbf{specialty} & \textbf{location} & \textbf{capacity} \\
+\hline
+1 & Cardiology & Floor 2 & 10 \\
+2 & Neurology  & Floor 3 & 8  \\
+3 & Pediatrics & Floor 1 & 12 \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+INSERT INTO ward (ward_number, specialty, location, capacity)
+VALUES (4, 'Oncology', 'Floor 4', 15);
+\end{lstlisting}
+
+\textbf{Output --- Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step5/step5_insert_simple_execution.png}
+    \caption{Simple INSERT execution result.}
+\end{figure}
+
+
+\textbf{Output --- Table content after INSERT screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step5/step5_insert_simple_result.png}
+    \caption{Contents of the ward table after simple INSERT.}
+\end{figure}
+
+
+\textbf{Explanation of correctness:} The \texttt{INSERT INTO ward} statement appends a single new row with all required column values. The \texttt{ward\_number} column is the \texttt{PRIMARY KEY} (\texttt{INT UNSIGNED}), so the engine validates uniqueness before writing. Because no row with \texttt{ward\_number = 4} existed prior to this statement, the insert succeeds and the table grows from 3 to 4 rows. The new row is visible in the table content screenshot as the last entry. It is exactly what we got as the result of a query so it is correct.
+
+\subsection{Complex INSERT Query --- Multi-Table Insert with FK Values}
+
+\textbf{Natural language description:} Register a brand-new doctor, Sofiia Hryshchenko (staff\_id 7), who is assigned to the newly created ward 4 and specialises in Cardiology with medical licence \texttt{LIC-UA-10236}. This requires inserting rows in correct FK dependency order into three related tables: \texttt{employee} $\rightarrow$ \texttt{medical\_staff} $\rightarrow$ \texttt{doctor}.
+
+\textbf{Input tables schema and current data:}
+
+\texttt{employee} (before insertion):
+
+\begin{center}
+\begin{tabular}{|c|c|c|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{first\_name} & \textbf{last\_name} & \textbf{category} & \textbf{ward\_number} \\
+\hline
+1 & Anna   & Kovalenko  & Medical & 1 \\
+2 & Ivan   & Shevchenko & Medical & 1 \\
+3 & Olena  & Petrenko   & Medical & 2 \\
+4 & Dmytro & Savchenko  & Medical & 2 \\
+5 & Mykola & Bondarenko & Support & 1 \\
+6 & Iryna  & Lysenko    & Support & 2 \\
+\hline
+\end{tabular}
+\end{center}
+
+\texttt{medical\_staff} (before insertion):
+
+\begin{center}
+\begin{tabular}{|c|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{role} & \textbf{specialization} \\
+\hline
+1 & Doctor     & Cardiology     \\
+2 & Doctor     & Neurology      \\
+3 & Nurse      & Intensive Care \\
+4 & Technician & Radiology      \\
+\hline
+\end{tabular}
+\end{center}
+
+\texttt{doctor} (before insertion):
+
+\begin{center}
+\begin{tabular}{|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{medical\_license\_number} \\
+\hline
+1 & LIC-UA-10234 \\
+2 & LIC-UA-10235 \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{FK dependency chain:} \texttt{ward(ward\_number = 4)} must exist before inserting into \texttt{employee}; \texttt{employee(staff\_id = 7)} must exist before inserting into \texttt{medical\_staff}; \texttt{medical\_staff(staff\_id = 7)} must exist before inserting into \texttt{doctor}. Ward 4 was created in Step 5.1, so the root FK is already satisfied.
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+INSERT INTO employee (staff_id, first_name, last_name, category, ward_number)
+VALUES (7, 'Sofiia', 'Hryshchenko', 'Medical', 4);
+
+INSERT INTO medical_staff (staff_id, role, specialization)
+VALUES (7, 'Doctor', 'Cardiology');
+
+INSERT INTO doctor (staff_id, medical_license_number)
+VALUES (7, 'LIC-UA-10236');
+\end{lstlisting}
+
+\textbf{Output --- Execution result screenshots:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step5/step5_insert_complex_execution.png}
+    \caption{Complex INSERT execution.}
+\end{figure}
+
+
+\textbf{Output --- Table content screenshots after all three INSERTs:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step5/step5_insert_complex_employee_result.png}
+    \caption{Contents of the employee table after complex INSERT.}
+\end{figure}
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step5/step5_insert_complex_medical_staff_result.png}
+    \caption{Contents of the medical\_staff table after complex INSERT.}
+\end{figure}
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step5/step5_insert_complex_doctor_result.png}
+    \caption{Contents of the doctor table after complex INSERT.}
+\end{figure}
+
+
+\textbf{Explanation of correctness:} The three \texttt{INSERT} statements are executed in strict FK dependency order. Inserting into \texttt{employee} first satisfies the FK constraint in \texttt{medical\_staff} (\texttt{staff\_id} $\rightarrow$ \texttt{employee.staff\_id}). Inserting into \texttt{medical\_staff} second satisfies the FK constraint in \texttt{doctor} (\texttt{staff\_id} $\rightarrow$ \texttt{medical\_staff.staff\_id}). Reversing this order would cause a foreign-key violation and abort the transaction. Each statement inserts exactly one new row, confirmed by the ``1 row affected'' messages in the execution screenshots. After all three statements: \texttt{employee} grows from 6 to 7 rows, \texttt{medical\_staff} from 4 to 5 rows, and \texttt{doctor} from 2 to 3 rows. The results of the queries are consistent with the expected ones so they are correct.
+
+\subsection{REPLACE Query and Comparison with INSERT}
+
+\subsubsection{Background: INSERT vs REPLACE}
+
+\texttt{INSERT} and \texttt{REPLACE} differ in their behaviour when a row with a conflicting \texttt{PRIMARY KEY} (or \texttt{UNIQUE} key) value already exists in the target table:
+
+\begin{center}
+\begin{tabular}{|l|l|l|}
+\hline
+\textbf{Behaviour} & \textbf{\texttt{INSERT}} & \textbf{\texttt{REPLACE}} \\
+\hline
+No conflict (key is new) & Inserts the new row & Inserts the new row \\
+\hline
+Conflict (key already exists) & \textbf{Fails} with \texttt{Duplicate entry} error & \textbf{Deletes} the existing row, then \textbf{inserts} the new row \\
+\hline
+Net effect on row count & +1 (on success) & +1 if key was new; 0 net (+1 insert $-$1 delete) if key existed \\
+\hline
+\end{tabular}
+\end{center}
+
+In practice, \texttt{REPLACE} is equivalent to \texttt{DELETE} + \texttt{INSERT} when a conflict is detected. This has important implications: any columns \textbf{not specified} in the \texttt{REPLACE} statement will receive their default value (or \texttt{NULL}) rather than retaining the old value --- a common source of accidental data loss.
+
+\subsubsection{Demonstrating INSERT Conflict (before REPLACE)}
+
+To make the difference concrete, we first attempt to re-insert patient \texttt{patient\_id = 2} using a plain \texttt{INSERT} to prove it fails.
+
+\textbf{Input table --- \texttt{patient} current state:}
+
+\begin{center}
+\begin{tabular}{|c|c|c|c|c|c|}
+\hline
+\textbf{patient\_id} & \textbf{mrn} & \textbf{first\_name} & \textbf{last\_name} & \textbf{gender} & \textbf{date\_of\_birth} \\
+\hline
+1 & MRN-001 & Oleksiy & Melnyk     & Male   & 1985-03-12 \\
+2 & MRN-002 & Natalia & Kravchenko & Female & 1990-07-24 \\
+3 & MRN-003 & Vasyl   & Tkachenko  & Male   & 1978-11-05 \\
+4 & MRN-004 & Iryna   & Moroz      & Female & 2001-02-18 \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Conflicting INSERT query (expected to fail):}
+
+\begin{lstlisting}[style=sqlstyle]
+INSERT INTO patient (patient_id, mrn, first_name, last_name, gender, date_of_birth)
+VALUES (2, 'MRN-002-UPDATED', 'Natalia', 'Kravchenko', 'Female', '1990-07-24');
+\end{lstlisting}
+
+\textbf{Output --- Execution result screenshot (error):}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step5/step5_insert_conflict_execution.png}
+    \caption{INSERT conflict execution result --- Duplicate entry error.}
+\end{figure}
+
+
+\textbf{Explanation:} The \texttt{INSERT} statement is rejected by the MySQL engine because \texttt{patient\_id = 2} is already present and \texttt{patient\_id} is the \texttt{PRIMARY KEY}. No row is modified and the table remains unchanged.
+
+\subsubsection{REPLACE Query (resolves the conflict)}
+
+\textbf{Natural language description:} Update the medical record number of patient 4 to a corrected value \texttt{MRN-004-CORRECTED} (simulating a data-correction scenario where the patient is already registered). Patient 4 is chosen because it has no child rows in \texttt{bed} or \texttt{medical\_record}, which prevents the FK-related deletion error that \texttt{REPLACE} would otherwise trigger.
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+REPLACE INTO patient (patient_id, mrn, first_name, last_name, gender, date_of_birth)
+VALUES (4, 'MRN-004-CORRECTED', 'Iryna', 'Moroz', 'Female', '2001-02-18');
+\end{lstlisting}
+
+\textbf{Output --- Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step5/step5_replace_execution.png}
+    \caption{REPLACE execution result.}
+\end{figure}
+
+
+\textbf{Output --- Table content after REPLACE screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step5/step5_replace_result.png}
+    \caption{Contents of the patient table after REPLACE.}
+\end{figure}
+
+
+\textbf{Explanation of correctness:} \texttt{REPLACE INTO patient VALUES (4, 'MRN-004-CORRECTED', ...)} detects a \texttt{PRIMARY KEY} conflict on \texttt{patient\_id = 4}, deletes the existing row \texttt{(4, 'MRN-004', 'Iryna', 'Moroz', 'Female', '2001-02-18')}, and inserts the replacement row with the corrected MRN value. The ``2 rows affected'' message confirms both the delete and insert phases executed. The table still contains 4 rows --- the row count is unchanged because one row was removed and one was added --- but the \texttt{mrn} value for patient 4 has been corrected. Patients 1--3 are untouched. The result of the query is the same as expected behaviour so the query is correct. This directly contrasts with the failed \texttt{INSERT} in Section 5.3.2: \texttt{INSERT} refuses to overwrite an existing row and raises a duplicate-key error, whereas \texttt{REPLACE} silently replaces it.
+
+\textbf{Output:} Database with new records which were inserted to the tables.
+
+%----------------------------------------------------------------------
+\section{Step 6: Update Data}
+%----------------------------------------------------------------------
+
+\textbf{Input:}
+\begin{itemize}
+    \item The logical schema of the database developed in the step 1.
+    \item The \texttt{medical\_ward} database from after population (step 3) and insertion of the new data (step 5).
+\end{itemize}
+
+The two queries below demonstrate: (6.1) a simple single-table \texttt{UPDATE} that modifies a non-key attribute, and (6.2) a cascade \texttt{UPDATE} that modifies a \texttt{PRIMARY KEY} value in a parent table and automatically propagates the change to the \texttt{FOREIGN KEY} column in a child table via \texttt{ON UPDATE CASCADE}.
+
+\subsection{Simple UPDATE Query}
+
+\textbf{Natural language description:} The nurse Olena Petrenko (staff\_id = 3) has completed an advanced certification programme and her certification level must be promoted from \texttt{RN-Level-II} to \texttt{RN-Level-III}.
+
+\textbf{Input table --- \texttt{nurse} before UPDATE:}
+
+\begin{center}
+\begin{tabular}{|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{certification\_level} \\
+\hline
+3 & RN-Level-II \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+UPDATE nurse
+SET certification_level = 'RN-Level-III'
+WHERE staff_id = 3;
+\end{lstlisting}
+
+\textbf{Output --- Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step6/step6_update_simple_execution.png}
+    \caption{Simple UPDATE execution result.}
+\end{figure}
+
+
+\textbf{Output --- Table content after UPDATE screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step6/step6_update_simple_result.png}
+    \caption{Contents of the nurse table after simple UPDATE.}
+\end{figure}
+
+
+\textbf{Explanation of correctness:} The \texttt{UPDATE} targets exactly the row where \texttt{staff\_id = 3} --- the only row in \texttt{nurse}. The \texttt{SET} clause replaces the \texttt{certification\_level} value from \texttt{RN-Level-II} to \texttt{RN-Level-III}. The ``1 row affected'' message in the execution output confirms that precisely one row was modified. The result of the query matches the expected result so the query is correct.
+
+\subsection{Cascade UPDATE Query --- Primary Key Updated in Parent, Foreign Key Cascades to Child}
+
+\textbf{Objective:} This subsection demonstrates a cascade \texttt{UPDATE} that modifies a \texttt{PRIMARY KEY} value in the \texttt{ward} parent table and automatically propagates the new value into the \texttt{ward\_number} \texttt{FOREIGN KEY} column of the \texttt{employee} child table, without any additional \texttt{UPDATE} statement on \texttt{employee}. The \texttt{ON UPDATE CASCADE} rule was declared in the original DDL (Step 2.4), so no schema alteration is required before running this query.
+
+\textbf{Natural language description:} Renumber ward 4 to ward 40 to reflect a hospital wing reassignment. All employees currently assigned to ward 4 must automatically be reassigned to ward 40.
+
+\textbf{Input table schema and data before update:}
+
+\texttt{ward}:
+
+\begin{center}
+\begin{tabular}{|c|c|c|c|}
+\hline
+\textbf{ward\_number} & \textbf{specialty} & \textbf{location} & \textbf{capacity} \\
+\hline
+1 & Cardiology & Floor 2 & 10 \\
+2 & Neurology  & Floor 3 & 8  \\
+3 & Pediatrics & Floor 1 & 12 \\
+4 & Oncology   & Floor 4 & 15 \\
+\hline
+\end{tabular}
+\end{center}
+
+\texttt{employee}:
+
+\begin{center}
+\begin{tabular}{|c|c|c|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{first\_name} & \textbf{last\_name} & \textbf{category} & \textbf{ward\_number} \\
+\hline
+1 & Anna   & Kovalenko   & Medical & 1 \\
+2 & Ivan   & Shevchenko  & Medical & 1 \\
+3 & Olena  & Petrenko    & Medical & 2 \\
+4 & Dmytro & Savchenko   & Medical & 2 \\
+5 & Mykola & Bondarenko  & Support & 1 \\
+6 & Iryna  & Lysenko     & Support & 2 \\
+7 & Sofiia & Hryshchenko & Medical & 4 \\
+\hline
+\end{tabular}
+\end{center}
+
+Ward 4 is the target for the renumbering: it was created in Step 5.1 and is referenced only by \texttt{employee} (staff\_id = 7). No rows in \texttt{bed}, \texttt{medical\_equipment}, or \texttt{medication\_inventory} reference \texttt{ward\_number = 4}, so those FK constraints will not be triggered.
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+UPDATE ward
+SET ward_number = 40
+WHERE ward_number = 4;
+\end{lstlisting}
+
+\textbf{Output --- Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step6/step6_update_cascade_execution.png}
+    \caption{Cascade UPDATE execution result.}
+\end{figure}
+
+
+\textbf{Output --- \texttt{ward} table after CASCADE UPDATE screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step6/step6_update_cascade_ward_result.png}
+    \caption{Contents of the ward table after cascade UPDATE.}
+\end{figure}
+
+
+\textbf{Output --- \texttt{employee} table after CASCADE UPDATE screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step6/step6_update_cascade_employee_result.png}
+    \caption{Contents of the employee table after cascade UPDATE.}
+\end{figure}
+
+
+\textbf{Explanation of correctness:} A single \texttt{UPDATE ward SET ward\_number = 40 WHERE ward\_number = 4} is issued. The MySQL engine detects that \texttt{employee.ward\_number} has an \texttt{ON UPDATE CASCADE} constraint referencing \texttt{ward.ward\_number}. It therefore automatically updates every \texttt{employee} row whose \texttt{ward\_number} equals the old value \texttt{4} to the new value \texttt{40} --- no additional \texttt{UPDATE} on \texttt{employee} is needed. The screenshots confirm:
+
+\begin{itemize}
+    \item In \texttt{ward}, the row \texttt{(4, 'Oncology', 'Floor 4', 15)} has been replaced by \texttt{(40, 'Oncology', 'Floor 4', 15)} --- the PK has changed. All other ward rows (1, 2, 3) are untouched.
+    \item In \texttt{employee}, staff\_id = 7 (Sofiia Hryshchenko) now shows \texttt{ward\_number = 40}. This change was applied automatically by the \texttt{ON UPDATE CASCADE} mechanism, not by an explicit \texttt{UPDATE employee} statement. All other employee rows (staff\_id 1--6) retain their original \texttt{ward\_number} values, confirming that the cascade was selective and affected only the row that matched the old FK value.
+\end{itemize}
+
+The key point demonstrated by this query is that \texttt{ON UPDATE CASCADE} keeps referential integrity consistent across the parent--child relationship when PK values change, without requiring the application to issue multiple coordinated \texttt{UPDATE} statements.
+
+\textbf{Output:} Database some records of the tables of which were updated with the queries above.
+
+%----------------------------------------------------------------------
+\section{Step 7: Delete Data}
+%----------------------------------------------------------------------
+
+\textbf{Input:} The \texttt{medical\_ward} database after Steps 3--6.
+
+The two queries below demonstrate: (7.1) a simple single-table \texttt{DELETE} that removes rows satisfying a criterion from one leaf table, and (7.2) a cascade \texttt{DELETE} that removes a row from a parent table and automatically propagates the deletion through a multi-level FK chain to two child tables via \texttt{ON DELETE CASCADE}.
+
+\subsection{Simple DELETE Query}
+
+\textbf{Natural language description:} Remove the Evening shift assignment of staff member 3 from the \texttt{staff\_shift} table.
+
+\textbf{Input table --- \texttt{staff\_shift} before DELETE:}
+
+\begin{center}
+\begin{tabular}{|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{shift} \\
+\hline
+1 & Morning \\
+2 & Night   \\
+3 & Morning \\
+3 & Evening \\
+4 & Night   \\
+\hline
+\end{tabular}
+\end{center}
+
+The target row is \texttt{(staff\_id = 3, shift = 'Evening')}. \texttt{staff\_shift} is a leaf table --- no other table has a FK referencing it and the delete is straightforward.
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+DELETE FROM staff_shift
+WHERE staff_id = 3
+  AND shift = 'Evening';
+\end{lstlisting}
+
+\textbf{Output --- Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step7/step7_delete_simple_execution.png}
+    \caption{Simple DELETE execution result.}
+\end{figure}
+
+
+\textbf{Output --- Table content after DELETE screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step7/step7_delete_simple_result.png}
+    \caption{Contents of the staff\_shift table after simple DELETE.}
+\end{figure}
+
+
+\textbf{Explanation of correctness:} The \texttt{DELETE} statement targets exactly the row satisfying both predicates \texttt{staff\_id = 3 AND shift = 'Evening'}. The ``1 row affected'' message confirms that precisely one row was removed. After the deletion, staff member 3 retains the Morning shift row --- only the Evening shift entry is gone. All other rows (staff\_id 1, 2, 4) are untouched. Because \texttt{staff\_shift} has no child tables referencing it, no cascade rules fire and no other tables are affected. The result is fully consistent with the pre-delete state shown above.
+
+\subsection{Cascade DELETE Query --- Deletion from Parent Propagates Through FK Chain to Multiple Child Tables}
+
+The FK dependency chain is: \texttt{doctor.staff\_id} $\rightarrow$ \texttt{medical\_staff.staff\_id} $\rightarrow$ \texttt{employee.staff\_id}. Both FK constraints in this chain were declared with \texttt{ON DELETE CASCADE} in the original DDL (Step 2.8 and Step 2.11), so the cascade propagates automatically without any schema alteration.
+
+\textbf{Natural language description:} Remove the record of doctor Sofiia Hryshchenko (staff\_id = 7) from the hospital system entirely. Deleting her from \texttt{employee} must automatically remove her \texttt{medical\_staff} and \texttt{doctor} rows via the cascade chain, so that no orphaned subclass records remain.
+
+\textbf{Input tables --- before DELETE:}
+
+\texttt{employee}:
+
+\begin{center}
+\begin{tabular}{|c|c|c|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{first\_name} & \textbf{last\_name} & \textbf{category} & \textbf{ward\_number} \\
+\hline
+1 & Anna   & Kovalenko   & Medical & 1  \\
+2 & Ivan   & Shevchenko  & Medical & 1  \\
+3 & Olena  & Petrenko    & Medical & 2  \\
+4 & Dmytro & Savchenko   & Medical & 2  \\
+5 & Mykola & Bondarenko  & Support & 1  \\
+6 & Iryna  & Lysenko     & Support & 2  \\
+7 & Sofiia & Hryshchenko & Medical & 40 \\
+\hline
+\end{tabular}
+\end{center}
+
+\texttt{medical\_staff}:
+
+\begin{center}
+\begin{tabular}{|c|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{role} & \textbf{specialization} \\
+\hline
+1 & Doctor     & Cardiology     \\
+2 & Doctor     & Neurology      \\
+3 & Nurse      & Intensive Care \\
+4 & Technician & Radiology      \\
+7 & Doctor     & Cardiology     \\
+\hline
+\end{tabular}
+\end{center}
+
+\texttt{doctor}:
+
+\begin{center}
+\begin{tabular}{|c|c|}
+\hline
+\textbf{staff\_id} & \textbf{medical\_license\_number} \\
+\hline
+1 & LIC-UA-10234 \\
+2 & LIC-UA-10235 \\
+7 & LIC-UA-10236 \\
+\hline
+\end{tabular}
+\end{center}
+
+Staff member 7 is the doctor registered in Step 5.2. She has no rows in \texttt{staff\_shift} or \texttt{treatment}, so the cascade will only touch the three tables in her direct FK chain.
+
+\textbf{Query:}
+
+\begin{lstlisting}[style=sqlstyle]
+DELETE FROM employee
+WHERE staff_id = 7;
+\end{lstlisting}
+
+\textbf{Output --- Execution result screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step7/step7_delete_cascade_execution.png}
+    \caption{Cascade DELETE execution result.}
+\end{figure}
+
+
+\textbf{Output --- \texttt{employee} table after CASCADE DELETE screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step7/step7_delete_cascade_employee_result.png}
+    \caption{Contents of the employee table after cascade DELETE.}
+\end{figure}
+
+
+\textbf{Output --- \texttt{medical\_staff} table after CASCADE DELETE screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step7/step7_delete_cascade_medical_staff_result.png}
+    \caption{Contents of the medical\_staff table after cascade DELETE.}
+\end{figure}
+
+
+\textbf{Output --- \texttt{doctor} table after CASCADE DELETE screenshot:}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics{./img/step7/step7_delete_cascade_doctor_result.png}
+    \caption{Contents of the doctor table after cascade DELETE.}
+\end{figure}
+
+
+\textbf{Explanation of correctness:} A single \texttt{DELETE FROM employee WHERE staff\_id = 7} is issued. The MySQL engine processes the cascade chain in order:
+
+\begin{itemize}
+    \item The row \texttt{(7, 'Sofiia', 'Hryshchenko', 'Medical', 40)} is deleted from \texttt{employee}. This triggers the \texttt{ON DELETE CASCADE} on \texttt{medical\_staff.staff\_id}.
+    \item The matching row \texttt{(7, 'Doctor', 'Cardiology')} is automatically deleted from \texttt{medical\_staff}. This in turn triggers the \texttt{ON DELETE CASCADE} on \texttt{doctor.staff\_id}.
+    \item The matching row \texttt{(7, 'LIC-UA-10236')} is automatically deleted from \texttt{doctor}. No further FK chains exist beyond this level.
+\end{itemize}
+
+The three screenshots confirm that all three tables have lost their \texttt{staff\_id = 7} row. \texttt{employee} returns from 7 to 6 rows, \texttt{medical\_staff} from 5 to 4 rows, and \texttt{doctor} from 3 to 2 rows. No rows are orphaned --- the FK-based subsumption hierarchy is fully consistent after the deletion. The rows for staff\_id 1--6 in \texttt{employee}, staff\_id 1--4 in \texttt{medical\_staff}, and staff\_id 1--2 in \texttt{doctor} are entirely untouched, confirming that the cascade was selective and affected only the target staff member.
+
+\textbf{Output:} Database some records of the tables of which were deleted with the queries above.
+
+%----------------------------------------------------------------------
+\section{Step 8: Conclusive Remarks}
+%----------------------------------------------------------------------
+
+MySQL was a good fit for the medical ward domain. \texttt{PRIMARY KEY}, \texttt{FOREIGN KEY}, and \texttt{ENUM} constraints let the database enforce the rules from the conceptual model directly, without any extra code. The set-theoretic operators (\texttt{UNION}, \texttt{INTERSECT}, \texttt{EXCEPT}, \texttt{CROSS JOIN}) mapped directly to relational algebra, making the Step 4 queries easy to write and read. \texttt{ON UPDATE CASCADE} and \texttt{ON DELETE CASCADE} were especially useful: a single \texttt{DELETE FROM employee} automatically removed the linked rows in \texttt{medical\_staff} and \texttt{doctor}, and a single \texttt{UPDATE ward} updated all matching employee records. Declaring these cascade rules in the original DDL --- rather than adding them later --- meant that the delete and update demonstrations required no schema alterations before running, keeping the workflow clean and consistent.
+
+IntelliJ DataGrip connected to MySQL running in Docker was convenient. The schema diagram made FK relationships easy to see, and the console showed timestamped execution results that were simple to screenshot for the report.
+
+One problem came up during the work: the \texttt{REPLACE} statement failed with a foreign-key error when the target row had child rows in other tables, because \texttt{REPLACE} deletes the old row first. This was fixed by choosing a patient with no child rows. The issue made the behavior of MySQL's referential integrity more clear in practice.
+
+\end{document}

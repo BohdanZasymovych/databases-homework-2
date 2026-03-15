@@ -3,6 +3,8 @@ pdf-engine: xelatex
 toc: false
 number-sections: false
 highlight-style: tango
+include-in-header: 
+  - preamble.tex
 variables:
   papersize: a4
   geometry:
@@ -15,9 +17,3 @@ variables:
   sansfont: "DejaVu Sans"
   monofont: "DejaVu Sans Mono"
   graphics: true
-metadata:
-  header-includes:
-    - \usepackage{float}
-    - \floatplacement{figure}{H}
-    - \usepackage{etoolbox}
-    - \AtBeginEnvironment{longtable}{\small}
