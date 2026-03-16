@@ -99,7 +99,7 @@ For this homework, I use IntelliJ DataGrip as the IDE and run MySQL 8.4 LTS serv
 
 \subsection{Input: Conceptual Model}
 
-\textbf{Input:} The conceptual model developed in the homework 1.
+\textbf{Input:} The conceptual model developed in the homework 1 shown in the figures 2 and 3.
 
 The first diagram illustrates the primary entity-relationship structure, including the weak entities (\texttt{Bed}, \texttt{MedicalRecord}), the ternary relationship $R_6$ (Clinical Treatment), and the many-to-many relationship $R_7$ (MedicalRecord--MedicationInventory). The second diagram details the subsumption hierarchies (\texttt{Employee} $\rightarrow$ \texttt{MedicalStaff}/\texttt{SupportStaff} $\rightarrow$ \texttt{Doctor}/\texttt{Nurse}/\texttt{MedicalTechnician}).
 
@@ -133,6 +133,7 @@ The following rules govern the mapping of every element of the conceptual model 
     \item The \textbf{multivalued attribute} \texttt{shifts} on \texttt{MedicalStaff} is extracted into a separate table \texttt{staff\_shift}.
     \item The \textbf{multivalued attribute} \texttt{diagnosis} on \texttt{MedicalRecord} is extracted into a separate table \texttt{record\_diagnosis}, following the same rule applied to \texttt{shifts}.
     \item \textbf{Candidate Keys} selected as PKs in HW1 are mapped to \texttt{PRIMARY KEY} constraints.
+    \item \textbf{Candidate Keys} not selected as PKs are mapped to UNIQUE constraints to preserve their uniqueness guarantee from the conceptual model.
     \item \textbf{Weak entities} (\texttt{Bed}, \texttt{MedicalRecord}) receive composite PKs formed from their local identifier plus the migrated FK from the identifying parent.
     \item \textbf{Foreign keys} (from binary relationships and WET identification) are mapped using \texttt{FOREIGN KEY ... REFERENCES} constraints.
     \item \textbf{Cascade rules} are declared in the original DDL: \texttt{ON DELETE CASCADE} is applied to all identifying FKs of weak entities and to all FK-based subsumption hierarchy links, reflecting the existence-dependency encoded in the conceptual model. \texttt{ON UPDATE CASCADE} is applied where PK values of parent tables may be renumbered. \texttt{ON DELETE SET NULL} is applied to optional FKs where the child row should be retained with a null reference when the parent is removed.
@@ -247,7 +248,7 @@ The mappings for all remaining entity types follow the same rules demonstrated i
 \hline
 \texttt{Bed} (weak) & \texttt{bed} & \texttt{(ward\allowbreak\_number,} \texttt{bed\allowbreak\_id)} & \texttt{ward\allowbreak\_number} $\rightarrow$ \texttt{ward} ON DELETE CASCADE; \texttt{patient\allowbreak\_id} $\rightarrow$ \texttt{patient} ON DELETE SET NULL (nullable) & Composite PK; identifying FK has CASCADE (weak entity); optional FK uses SET NULL so bed becomes vacant if patient deleted \\
 \hline
-\texttt{MedicalEquipment} & \texttt{medical\allowbreak\_equipment} & \texttt{equipment\allowbreak\_id INT} & \texttt{ward\allowbreak\_number} $\rightarrow$ \texttt{ward} & FK implements $R_3$; columns: \texttt{name VARCHAR(100)}, \texttt{type VARCHAR(100)}, \texttt{udi VARCHAR(50)} \\
+\texttt{MedicalEquipment} & \texttt{medical\allowbreak\_equipment} & \texttt{equipment\allowbreak\_id INT} & \texttt{ward\allowbreak\_number} $\rightarrow$ \texttt{ward} & FK implements $R_3$; columns: \texttt{name VARCHAR(100)}, \texttt{type VARCHAR(100)}, \texttt{udi VARCHAR(50) UNIQUE} \\
 \hline
 \texttt{MedicationInventory} & \texttt{medication\allowbreak\_inventory} & \texttt{stock\allowbreak\_id INT} & \texttt{ward\allowbreak\_number} $\rightarrow$ \texttt{ward} & FK implements $R_4$; columns: \texttt{identifier VARCHAR(50)}, \texttt{package\allowbreak\_insert TEXT}, \texttt{expiration\allowbreak\_date DATE} \\
 \hline
@@ -264,7 +265,7 @@ $R_7$ MedicalRecord--MedicationInventory ($M:N$) & \texttt{prescription} & \text
 \end{longtable}
 }
 
-\textbf{Output:} Full logical model of the database
+\textbf{Output:} Full logical model of the database shown on the figure 5.
 
 \begin{figure}[H]
     \centering
@@ -278,7 +279,7 @@ $R_7$ MedicalRecord--MedicationInventory ($M:N$) & \texttt{prescription} & \text
 \section{Step 2: DDL Queries}
 %----------------------------------------------------------------------
 
-\textbf{Input:} The logical database schema and mapping rules developed in Step 1, specifically the full planned relational structure shown in Figure 4.
+\textbf{Input:} The logical database schema and mapping rules developed in Step 1, specifically the full planned relational structure shown in Figure 5.
 
 \subsection{CREATE DATABASE}
 
@@ -422,7 +423,7 @@ CREATE TABLE medical_equipment (
     ward_number  INT UNSIGNED NOT NULL,
     name         VARCHAR(100) NOT NULL,
     type         VARCHAR(100) NOT NULL,
-    udi          VARCHAR(50)  NOT NULL,
+    udi          VARCHAR(50)  NOT NULL UNIQUE,
     FOREIGN KEY (ward_number) REFERENCES ward(ward_number)
 );
 \end{lstlisting}
@@ -437,7 +438,7 @@ CREATE TABLE medical_equipment (
 \end{figure}
 
 
-\textbf{Explanation:} The DDL maps the \texttt{MedicalEquipment} entity, enforcing $R_3$ by making \texttt{ward\_number} a non-null foreign key referencing the \texttt{ward} table. All stored attributes from the conceptual model are included: \texttt{name} for the device's common name, \texttt{type} for its category, and \texttt{udi} for the Unique Device Identifier. No \texttt{ON DELETE} rule is declared; MySQL's default \texttt{ON DELETE RESTRICT} applies intentionally --- a ward cannot be deleted while equipment is assigned to it, reflecting that equipment must be explicitly reassigned or removed before a ward can be decommissioned.
+\textbf{Explanation:} The DDL maps the \texttt{MedicalEquipment} entity, enforcing $R_3$ by making \texttt{ward\_number} a non-null foreign key referencing the \texttt{ward} table. All stored attributes from the conceptual model are included: \texttt{name} for the device's common name, \texttt{type} for its category, and \texttt{udi} for the Unique Device Identifier. The UNIQUE constraint is added to udi because it was classified as a Candidate Key in the HW1 conceptual model --- each device has a globally unique identifier that the database should enforce. No \texttt{ON DELETE} rule is declared; MySQL's default \texttt{ON DELETE RESTRICT} applies intentionally --- a ward cannot be deleted while equipment is assigned to it, reflecting that equipment must be explicitly reassigned or removed before a ward can be decommissioned.
 
 \subsection{CREATE TABLE: medication\_inventory}
 
@@ -735,7 +736,7 @@ CREATE TABLE record_diagnosis (
 
 \subsection{Final Output: Instantiated Database Schema}
 
-\textbf{Output:} Database with empty tables with their respective primary keys, foreign keys, and constraints for each ET instantiated (16 tables total). This final output directly corresponds to and correctly implements the full logical model provided in Step 1 (refer back to \textit{Figure 4: Full logical database schema mapped in the IDE}).
+\textbf{Output:} Database with empty tables with their respective primary keys, foreign keys, and constraints for each ET instantiated (16 tables total). This final output directly corresponds to and correctly implements the full logical model provided in Step 1 (refer back to \textit{Figure 5: Full logical database schema mapped in the IDE}).
 
 %----------------------------------------------------------------------
 \section{Step 3: Database Population}
@@ -1487,7 +1488,7 @@ SELECT staff_id FROM nurse;
 
 \begin{figure}[H]
     \centering
-    \includegraphics[width=0.60\textwidth]{./img/step4/step4_union_result.png}
+    \includegraphics{./img/step4/step4_union_result.png}
     \caption{Union query result.}
 \end{figure}
 
@@ -1541,7 +1542,7 @@ SELECT staff_id FROM nurse;
 
 \begin{figure}[H]
     \centering
-    \includegraphics[width=0.60\textwidth]{./img/step4/step4_intersection_result.png}
+    \includegraphics{./img/step4/step4_intersection_result.png}
     \caption{Intersection query result.}
 \end{figure}
 
@@ -1603,14 +1604,14 @@ SELECT staff_id FROM doctor;
 
 \begin{figure}[H]
     \centering
-    \includegraphics[width=0.60\textwidth]{./img/step4/step4_difference_r1_r2_result.png}
+    \includegraphics{./img/step4/step4_difference_r1_r2_result.png}
     \caption{Difference query $R_1 \setminus R_2$ result.}
 \end{figure}
 
 
 \begin{figure}[H]
     \centering
-    \includegraphics[width=0.60\textwidth]{./img/step4/step4_difference_r2_r1_result.png}
+    \includegraphics{./img/step4/step4_difference_r2_r1_result.png}
     \caption{Difference query $R_2 \setminus R_1$ result.}
 \end{figure}
 
@@ -1674,7 +1675,7 @@ CROSS JOIN medication_inventory AS mi;
 
 \begin{figure}[H]
     \centering
-    \includegraphics[width=0.90\textwidth]{./img/step4/step4_cartesian_result.png}
+    \includegraphics{./img/step4/step4_cartesian_result.png}
     \caption{Cartesian product query result.}
 \end{figure}
 
@@ -1719,7 +1720,7 @@ WHERE category = 'Medical'
 
 \begin{figure}[H]
     \centering
-    \includegraphics[width=0.80\textwidth]{./img/step4/step4_selection_result.png}
+    \includegraphics{./img/step4/step4_selection_result.png}
     \caption{Selection query result.}
 \end{figure}
 
@@ -1771,14 +1772,14 @@ FROM medical_staff;
 
 \begin{figure}[H]
     \centering
-    \includegraphics[width=0.55\textwidth]{./img/step4/step4_projection_plain_result.png}
+    \includegraphics{./img/step4/step4_projection_plain_result.png}
     \caption{Plain projection query result.}
 \end{figure}
 
 
 \begin{figure}[H]
     \centering
-    \includegraphics[width=0.55\textwidth]{./img/step4/step4_projection_distinct_result.png}
+    \includegraphics{./img/step4/step4_projection_distinct_result.png}
     \caption{Distinct projection query result.}
 \end{figure}
 
@@ -1843,7 +1844,7 @@ WHERE e.staff_id = ms.staff_id
 
 \begin{figure}[H]
     \centering
-    \includegraphics[width=0.85\textwidth]{./img/step4/step4_thetajoin_result.png}
+    \includegraphics{./img/step4/step4_thetajoin_result.png}
     \caption{ThetaJoin query result.}
 \end{figure}
 
